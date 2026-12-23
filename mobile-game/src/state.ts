@@ -122,7 +122,7 @@ export function tidy(raw: unknown): Save | null {
     return id;
   };
   const spot = (q: Record<string, unknown>): [number, number] => dry(num(q.x, 0, -GARDEN_RADIUS, GARDEN_RADIUS), num(q.z, 0, -GARDEN_RADIUS, GARDEN_RADIUS), 2);
-  const trees = arr(s.trees).filter((t) => (t.mood as string) in MOOD_BY_ID).slice(0, 200).map((t): TreeSave => {
+  const trees = arr(s.trees).filter((t) => typeof t.mood === 'string' && Object.hasOwn(MOOD_BY_ID, t.mood)).slice(0, 200).map((t): TreeSave => {
     const [x, z] = spot(t);
     return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1) };
   });
@@ -133,7 +133,7 @@ export function tidy(raw: unknown): Save | null {
   const settings = { ...f.settings } as Record<string, unknown>, old = (s.settings ?? {}) as Record<string, unknown>;
   for (const [k, list] of Object.entries(CHOICES)) if ((list as readonly unknown[]).includes(old[k])) settings[k] = old[k];
   const log = Array.isArray(s.log)
-    ? s.log.filter((q): q is [number, MoodId] => Array.isArray(q) && Number.isFinite(q[0]) && (q[1] as string) in MOOD_BY_ID).slice(-4000)
+    ? s.log.filter((q): q is [number, MoodId] => Array.isArray(q) && Number.isFinite(q[0]) && typeof q[1] === 'string' && Object.hasOwn(MOOD_BY_ID, q[1])).slice(-4000)
     : trees.map((t): [number, MoodId] => [t.planted, t.mood]);
   const guide: Record<string, number> = {};
   if (s.guide && typeof s.guide === 'object') for (const [k, v] of Object.entries(s.guide)) if (k.length < 16 && Number.isInteger(v)) guide[k] = v as number;

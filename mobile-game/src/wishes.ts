@@ -31,7 +31,7 @@ export const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMont
 /** Deal today's three, the same ones all day long. */
 export function today(s: Save, grown: number): Save['day'] {
   const key = dayKey();
-  if (s.day.key === key && s.day.ids.length === 3) return s.day;
+  if (s.day.key === key && s.day.ids.length === 3 && s.day.ids.every((d) => TEXT[d])) return s.day;
   let seed = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
   const pool = WISHES.filter((w) => w.id !== 'plant' && (!w.when || w.when(s, grown)));
   const ids: Deed[] = ['plant'];

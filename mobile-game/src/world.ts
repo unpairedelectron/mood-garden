@@ -1104,7 +1104,10 @@ export class World {
       if (this.v.z > 1 || Math.abs(this.v.x) > 1.1 || Math.abs(this.v.y) > 1.05) return;
       const X = (this.v.x * 0.5 + 0.5) * w, Y = (0.5 - this.v.y * 0.5) * h;
       if (Y < 96 || (Y > h - 170 && X < 170)) return; // keep clear of the controls
-      out.push({ id, x: X, y: Y, text, sub, kind, alpha });
+      // A label stays whole at the edge of the screen, and leaves once its place has.
+      const half = Math.min(w * 0.3, (kind === 'free' || kind === 'ready' ? 14 : 10) + Math.max(text.length * 3.9, sub.length * 3.3));
+      if (X < 0 || X > w) return;
+      out.push({ id, x: Math.min(w - half - 6, Math.max(half + 6, X)), y: Y, text, sub, kind, alpha });
     };
     if (!this.photo && !this.film && this.active) {
       if (this.dist < 14) for (const a of this.life.animals.herd) if (a.kin?.name) {

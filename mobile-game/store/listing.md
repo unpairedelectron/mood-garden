@@ -1,0 +1,73 @@
+# Store listing
+
+**Choose the name first.** An iPhone app called "Mood Garden" is already on the App Store
+(https://apps.apple.com/us/app/id6752014817), along with "MoodGarden: Mood Tracker", so the plain name
+will be refused there. The text below uses "Mood Garden: Quiet Forest". A completely different name would be
+safer: the others are also about moods, and similar names can bring complaints.
+
+| Field | Text | Limit |
+| --- | --- | --- |
+| Name (Apple and Google) | Mood Garden: Quiet Forest | 30 |
+| Subtitle (Apple) | Plant a feeling, walk a forest | 30 |
+| Short description (Google) | Plant how you feel. Grow a lifelike forest, and walk through it in peace. | 80 |
+| Keywords (Apple) | calm,relax,nature,trees,animals,cozy,peaceful,camping,night,journal,breathe,feelings,offline,deer | 100 |
+| Category | Games, Simulation (second: Casual) | |
+| Price | Free, no purchases | |
+
+## Description
+
+Plant how you feel, and let it grow into a forest you can walk through.
+
+Joy becomes a golden oak. Calm becomes a wide shade tree. Sorrow becomes an old olive, and has its place too.
+Every tree keeps the words you planted it with, and keeps growing while you are away.
+
+WALK IN IT
+Real trees, stones and ground, scanned from nature. Morning mist, long evening light, rain, three seasons, and
+nights full of stars.
+
+LET THE ANIMALS FIND YOU
+Deer graze where the forest is thick enough. A fox comes out after dusk. Offer an apple, keep still, and in time
+they will know you well enough to walk beside you.
+
+MAKE IT HOME
+Build a log cabin, light a fire, sleep until morning. Take the rowing boat out on the pond. Claim new glades
+peacefully, by planting them.
+
+LOOK UP
+Rainbows after rain. Shooting stars. Some clear nights, the northern lights. Send paper lanterns into the dark.
+
+KEEP IT
+See your forest from above, from the side or from the top. Fill a field guide with your own photographs. Watch
+the whole forest grow again from its first tree. Send a friend a code, and they can walk through it too.
+
+NOTHING PULLING AT YOU
+No ads, no purchases, no account, no tracking, no streaks to lose. It works without a connection, and what you
+write stays on your device.
+
+Mood Garden is a place to rest. It is not medical care.
+
+## What is new (1.0.0)
+
+The first release.
+
+## Images
+
+`screenshots/iphone-6.9` (1320 × 2868), `screenshots/ipad-13` (2064 × 2752), `screenshots/play-phone` (1080 × 1920),
+`play-icon-512.png`, `play-feature-1024x500.png`. All were rendered by the game itself; captions were added around them.
+
+## Questions the stores ask
+
+**Apple, App Privacy:** Data Not Collected.
+**Google, Data safety:** no data collected, no data shared. Players can delete everything in Settings, Erase everything.
+**Tracking / ads / analytics:** none. **Account needed:** no. **Encryption:** none of its own (set in Info.plist).
+**Age rating:** no violence, fear, gambling, substances or mature themes. No chat and no web access. Forest codes are
+text that players send each other outside the app; they carry a forest name and nickname, limited to letters and 24
+and 16 characters. Answer yes if asked whether players can share content they made. Expect the lowest or second-lowest rating.
+**Google target audience:** 13 and over. Choosing younger ages brings in the Families rules.
+**Health apps declaration (Google):** the game includes a one-minute breathing guide by the fire. Declare it if the form
+lists relaxation or stress management. The listing makes no health claims; keep it that way.
+
+## Note for the reviewer
+
+No sign-in is needed. Tap "Step into the clearing", then "Plant". To see more at once: the camera button changes the time of day
+while you frame a picture; the pond, with the boat, is along the path ahead of where you start.
