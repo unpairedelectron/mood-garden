@@ -1098,7 +1098,7 @@ if (moved) this.life.animals.clear();
     if (this.v.z < 1) sun.z = Math.max(0, 1.5 - Math.max(Math.abs(this.v.x), Math.abs(this.v.y))) * (1 - e.cloud) * (e.day > 0.5 ? 1 : 0.35);
     const G = this.post.grade;
     // Wide views at dawn, dusk and night are lifted a little so the whole forest reads.
-    G.uExposure.value = e.exposure * (1 + this.aerial * (0.1 + 0.3 * Math.max(0, 0.45 - U.uSunDir.value.y) + (1 - e.day) * 0.6));
+    G.uExposure.value = e.exposure * (1 + this.aerial * (0.1 + 1.6 * Math.max(0, 0.45 - U.uSunDir.value.y) + (1 - e.day) * 0.6));
     G.uFade.value = this.fade;
     G.uTime.value = this.time;
     G.uSat.value = 1.1 - e.cloud * 0.1;

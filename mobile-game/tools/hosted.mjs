@@ -14,6 +14,8 @@ for (const f of ['sw.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'i
 const html = fs.readFileSync(root + 'index.html', 'utf8')
   .replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '')
   .replace('<title>Mood Garden</title>', `<title>Mood Garden</title>
+    <link rel="artifact-thumbnail" href="cover.jpg">
     <meta name="claude:search" content="Mood Garden, a calm 3D forest game for phones. Plant trees for how you feel, walk among them, or rise to see your land from the side, the sky and the top. Build a log cabin, sit by a campfire at night with deer and foxes, claim glades, and visit friends in their forests. Seasons, weather, photo mode, memory walk. Also: mood journal, multiplayer garden, cozy nature game, forest realm.">`);
 fs.writeFileSync(root + 'index.html', html);
+fs.copyFileSync(new URL('./cover.jpg', import.meta.url), root + 'cover.jpg');
 console.log('hosted copy ready:', walk(root).length, 'files');
