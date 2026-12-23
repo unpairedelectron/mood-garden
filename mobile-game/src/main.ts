@@ -4,7 +4,7 @@ import '@fontsource-variable/inter';
 import './style.css';
 import { AudioEngine } from './audio';
 import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
-import { applyAway, clearSave, loadSave, writeSave, MAX_TREES, type TreeSave } from './state';
+import { applyAway, clearSave, loadSave, MAX_TREES, type Settings, type TreeSave } from './state';
 import { World } from './world';
 
 const save = loadSave();
@@ -25,9 +25,16 @@ ui.innerHTML = `
   <div class="caption" id="caption"></div>
   <div class="toast" id="toast"></div>
   <div class="stick" id="stick"><div class="stick__knob" id="knob"></div></div>
+  <div class="tour" id="tour"><span id="tourText"></span><button id="tourStop">End walk</button></div>
+  <div class="photo" id="photo">
+    <label for="hour">Time of day</label>
+    <input id="hour" type="range" min="0" max="24" step="0.05" />
+    <div class="photo__row"><button class="ghost" id="photoDone">Done</button><button class="shutter" id="shutter" aria-label="Take picture"></button><button class="ghost" id="photoZoom">1×</button></div>
+  </div>
   <button class="plant" id="plantBtn"><i class="leaf"></i><span>Plant</span></button>
   <div class="scrim" id="scrim"></div>
   <section class="sheet" id="sheet" aria-live="polite"></section>
+  <div class="shot" id="shot"></div>
   <div class="splash" id="splash">
     <div class="splash__kicker">A forest that grows from how you feel</div>
     <h1>Mood <em>Garden</em></h1>
@@ -54,7 +61,7 @@ function toast(text: string) {
   }, 4600);
 }
 
-const COACH = ['Use the left stick to walk · drag anywhere to look around', 'Tap Plant and tell the grove how you feel', ''];
+const COACH = ['Left stick to walk. Drag anywhere to look around.', 'Tap Plant and tell the grove how you feel.', ''];
 
 function refresh() {
   $('#count').textContent = String(save.trees.length);
@@ -81,6 +88,10 @@ const ARRIVED: Record<string, string> = {
   butterflies: 'Butterflies have found your grove.',
   bees: 'Bees are working the flowers.',
   crickets: 'Crickets have moved in. Listen for them after dark.',
+  dragonflies: 'Dragonflies are darting over the pond.',
+  deer: 'Spotted deer have started to graze here. Stand still and they will come closer.',
+  fox: 'A fox has moved in. Look for it from dusk to dawn.',
+  stag: 'The stag has come. Go gently.',
   fireflies: 'Fireflies will rise here at night.',
   songbirds: 'Songbirds are nesting in your trees.',
   flock: 'A flock now passes over your forest.',
@@ -121,7 +132,7 @@ function plantSheet() {
   let picked: MoodId | null = null;
   openSheet(`
     <h2>How do you feel, right now?</h2>
-    <p class="sheet__sub" id="moodSub">Each feeling grows into its own kind of tree.</p>
+    <p class="sheet__sub" id="moodSub">${world.freshDay && save.trees.length ? 'Your first tree today gets a head start.' : 'Each feeling grows into its own kind of tree.'}</p>
     <div class="moods">${MOODS.map((m) => `<button class="mood" data-mood="${m.id}" style="--c:${m.css}"><i></i><span>${m.name}</span><small>${m.tree}</small></button>`).join('')}</div>
     <input id="note" maxlength="120" placeholder="A few words, if you like" autocomplete="off" />
     <button class="cta" id="doPlant" disabled>Choose a feeling</button>`);
@@ -144,35 +155,48 @@ function plantSheet() {
     const note = (sheet.querySelector('#note') as HTMLInputElement).value;
     closeSheet();
     if (world.plant(picked, note) && save.trees.length === 1) {
-      toast('Planted just ahead of you. It grows while you walk, and while you are away.');
+      toast('Planted just ahead of you. It takes about five minutes to grow, and keeps growing while you are away.');
     }
   });
 }
 
 function menuSheet() {
-  const grown = world.grown;
   const life = world.life.creatures;
-  const trees = [...save.trees].sort((a, b) => b.planted - a.planted);
+  const here = life.filter((c) => c.here);
+  const next = life.find((c) => !c.here);
   openSheet(`
     <h2>Your grove</h2>
-    <div class="stats"><div><b>${save.trees.length}</b>planted</div><div><b>${grown}</b>grown</div><div><b>${life.filter((c) => c.here).length}</b>kinds of life</div></div>
+    <p class="sheet__sub">${world.env.seasonName[0].toUpperCase() + world.env.seasonName.slice(1)} · ${world.env.describe()}</p>
+    <div class="stats"><div><b>${save.trees.length}</b>planted</div><div><b>${world.grown}</b>grown</div><div><b>${here.length}</b>kinds of life</div></div>
+    <div class="tiles">
+      <button data-go="tour" ${save.trees.length ? '' : 'disabled'}><strong>Memory walk</strong><span>Be led past what you planted, oldest first</span></button>
+      <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
+      <button data-go="year"><strong>Your year</strong><span>What you have felt, month by month</span></button>
+      <button data-go="settings"><strong>Settings</strong><span>Season, time, graphics, sound</span></button>
+    </div>
+    ${next ? `<p class="next"><strong>Next to arrive: ${next.name.replace(/^(A|The) /, (m) => m.toLowerCase())}</strong><span>${next.needs}.</span></p>` : ''}
     <h3>Who lives here</h3>
     <ul class="goals">${life.map((c) => `<li class="${c.here ? 'is-done' : ''}"><i></i><div><strong>${c.name}</strong><span>${c.here ? 'Living in your grove' : c.needs}</span></div></li>`).join('')}</ul>
-    <p class="sheet__tip">Nothing here is placed by hand. Ferns, flowers and creatures arrive on their own as your trees grow.</p>
     <h3>Your trees</h3>
-    ${trees.length
-      ? `<ul class="journal">${trees
-          .map((t) => {
-            const def = MOOD_BY_ID[t.mood];
-            return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${Math.round(t.growth * 100)}%</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
-          })
-          .join('')}</ul>`
-      : '<p class="sheet__sub">Nothing planted yet.</p>'}
-    <div class="row">
-      <button class="ghost" id="soundBtn">Sound: ${save.sound ? 'on' : 'off'}</button>
-      <button class="ghost" id="resetBtn">Start over</button>
-    </div>
-    <p class="credit">Trees, plants, rocks, ground and skies are CC0 scans from Poly Haven.</p>`);
+    ${save.trees.length
+      ? `<ul class="journal">${[...save.trees].sort((a, b) => b.planted - a.planted).map((t) => {
+          const def = MOOD_BY_ID[t.mood];
+          return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${Math.round(t.growth * 100)}%</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
+        }).join('')}</ul>`
+      : '<p class="sheet__sub">Nothing planted yet. Close this and tap Plant.</p>'}
+    <p class="credit">Trees, plants, stones, ground and skies are CC0 scans and photographs from Poly Haven. Deer, stag and fox are based on CC0 models by Quaternius.</p>`);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
+    b.addEventListener('click', () => {
+      audio.ui('click');
+      if (b.dataset.go === 'year') yearSheet();
+      else if (b.dataset.go === 'settings') settingsSheet();
+      else {
+        closeSheet();
+        if (b.dataset.go === 'tour') world.startTour();
+        else setPhoto(true);
+      }
+    }),
+  );
   sheet.querySelectorAll<HTMLButtonElement>('.link').forEach((b) => {
     let armed = false;
     b.addEventListener('click', () => {
@@ -185,12 +209,58 @@ function menuSheet() {
       menuSheet();
     });
   });
-  sheet.querySelector('#soundBtn')!.addEventListener('click', (e) => {
-    save.sound = !save.sound;
-    audio.setVolumes(save.sound ? 0.8 : 0, 0.7);
-    (e.currentTarget as HTMLElement).textContent = `Sound: ${save.sound ? 'on' : 'off'}`;
-    writeSave(save);
+}
+
+/** Twelve months of feelings, from the log that outlives the trees. */
+function yearSheet() {
+  const now = new Date();
+  const month = new Intl.DateTimeFormat(undefined, { month: 'short' });
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const list = save.log.filter(([t]) => { const q = new Date(t); return q.getFullYear() === d.getFullYear() && q.getMonth() === d.getMonth(); });
+    return { name: month.format(d), counts: MOODS.map((m) => list.filter(([, id]) => id === m.id).length), n: list.length };
   });
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const all = MOODS.map((m) => ({ m, n: save.log.filter(([t, id]) => id === m.id && t > now.getTime() - 366 * 864e5).length })).sort((a, b) => b.n - a.n);
+  const days = new Set(save.log.map(([t]) => new Date(t).toDateString())).size;
+  openSheet(`
+    <h2>Your year</h2>
+    <p class="sheet__sub">${save.log.length ? `${save.log.length} feeling${save.log.length > 1 ? 's' : ''} named, on ${days} day${days > 1 ? 's' : ''}. Trees you let go still count here.` : 'Plant what you feel and it will gather here, month by month.'}</p>
+    <div class="year">${rows.map((r) => `<div><span>${r.name}</span><p aria-label="${r.n} feelings">${r.counts.map((c, i) => (c ? `<i style="flex-grow:${c};background:${MOODS[i].css}"></i>` : '')).join('')}<u style="flex-grow:${max - r.n}"></u></p><b>${r.n || ''}</b></div>`).join('')}</div>
+    <div class="legend">${all.map(({ m, n }) => `<span><i style="background:${m.css}"></i>${m.name} ${n}</span>`).join('')}</div>
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+}
+
+function settingsSheet() {
+  const s = save.settings;
+  const pick = <K extends keyof Settings>(key: K, label: string, opts: [Settings[K], string][], hint = '') =>
+    `<div class="set"><span>${label}</span><div class="seg" data-key="${key}">${opts.map(([v, t]) => `<button data-v="${v}" class="${s[key] === v ? 'is-on' : ''}">${t}</button>`).join('')}</div>${hint ? `<small>${hint}</small>` : ''}</div>`;
+  openSheet(`
+    <h2>Settings</h2>
+    ${pick('time', 'Time', [['drift', 'Drifts'], ['clock', 'My clock']], 'Drifts starts from your real time, then passes an hour a minute.')}
+    ${pick('season', 'Season', [['auto', 'Real'], ['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']])}
+    ${pick('hemisphere', 'Hemisphere', [['north', 'North'], ['south', 'South']], 'Used when the season is set to Real.')}
+    ${pick('quality', 'Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], 'Auto adjusts itself to keep the picture smooth.')}
+    <div class="set"><span>Sound</span><div class="seg" id="snd"><button data-v="1" class="${save.sound ? 'is-on' : ''}">On</button><button data-v="0" class="${save.sound ? '' : 'is-on'}">Off</button></div></div>
+    <div class="set"><span>Music</span><div class="seg" id="mus"><button data-v="1" class="${s.music ? 'is-on' : ''}">On</button><button data-v="0" class="${s.music ? '' : 'is-on'}">Off</button></div><small>With music off you hear only the forest.</small></div>
+    <div class="row"><button class="ghost" id="back">Back</button><button class="ghost" id="resetBtn">Start over</button></div>`);
+  const mark = (seg: Element, b: Element) => {
+    seg.querySelectorAll('button').forEach((o) => o.classList.toggle('is-on', o === b));
+    audio.ui('click');
+    world.applySettings();
+  };
+  sheet.querySelectorAll<HTMLElement>('.seg').forEach((seg) =>
+    seg.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (seg.id === 'snd') save.sound = b.dataset.v === '1';
+        else if (seg.id === 'mus') s.music = b.dataset.v === '1';
+        else Object.assign(s, { [seg.dataset.key!]: b.dataset.v });
+        mark(seg, b);
+      }),
+    ),
+  );
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
   const reset = sheet.querySelector('#resetBtn') as HTMLButtonElement;
   let armed = false;
   reset.addEventListener('click', () => {
@@ -204,6 +274,44 @@ function menuSheet() {
     location.reload();
   });
 }
+
+// ------------------------------------------------------------------- photo
+function setPhoto(on: boolean) {
+  world.photo = on;
+  ui.classList.toggle('is-photo', on);
+  if (on) ($('#hour') as HTMLInputElement).value = String(world.env.hour);
+  else world.setZoom(1);
+  $('#photoZoom').textContent = '1×';
+}
+$('#hour').addEventListener('input', (e) => world.env.setHour(Number((e.target as HTMLInputElement).value)));
+$('#photoDone').addEventListener('click', () => setPhoto(false));
+$('#photoZoom').addEventListener('click', () => {
+  world.setZoom(world.zoom < 1.4 ? 1.6 : world.zoom < 2 ? 2.6 : 1);
+  $('#photoZoom').textContent = `${world.zoom === 1 ? 1 : world.zoom.toFixed(1)}×`;
+});
+$('#shutter').addEventListener('click', async () => {
+  const blob = await world.capture();
+  if (!blob) return;
+  navigator.vibrate?.(10);
+  const file = new File([blob], `mood-garden-${Date.now()}.jpg`, { type: 'image/jpeg' });
+  const url = URL.createObjectURL(blob);
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  const box = $('#shot');
+  box.innerHTML = `<img src="${url}" alt="Your picture of the grove" /><p>Press and hold the picture to save it.</p><div class="row">${canShare ? '<button class="ghost" id="share">Share</button>' : ''}<button class="ghost" id="shotClose">Close</button></div>`;
+  box.classList.add('is-on');
+  box.querySelector('#share')?.addEventListener('click', () => void navigator.share({ files: [file] }).catch(() => {}));
+  box.querySelector('#shotClose')!.addEventListener('click', () => {
+    box.classList.remove('is-on');
+    box.innerHTML = '';
+    URL.revokeObjectURL(url);
+  });
+});
+
+function tour(step: { i: number; n: number; tree: TreeSave } | null) {
+  ui.classList.toggle('is-tour', !!step);
+  if (step) $('#tourText').textContent = `Memory walk · ${step.i + 1} of ${step.n}`;
+}
+$('#tourStop').addEventListener('click', () => world.stopTour());
 
 // ---------------------------------------------------------------- joystick
 {
@@ -242,7 +350,7 @@ function menuSheet() {
 }
 
 // -------------------------------------------------------------------- boot
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour });
 if (import.meta.env.DEV) (window as unknown as { __world: World }).__world = world;
 
 world
@@ -264,7 +372,7 @@ world
 
 $('#begin').addEventListener('click', () => {
   audio.start();
-  audio.setVolumes(save.sound ? 0.8 : 0, 0.7);
+  audio.setVolumes(save.sound ? 0.85 : 0, save.settings.music ? 0.6 : 0);
   audio.ui('click');
   $('#splash').classList.add('is-gone');
   ui.classList.add('is-live');

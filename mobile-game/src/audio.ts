@@ -1,6 +1,6 @@
-// Fully synthesised audio: an adaptive score that gains one instrument for
-// every grove awakened, plus wind, sea, rain, birdsong, crickets and SFX.
-// Nothing is loaded from disk – every sound is built with Web Audio nodes.
+// Fully synthesised audio: a slow score that gains one instrument for each kind
+// of feeling that has grown, plus wind in leaves, water, rain, several kinds of
+// bird by time of day, an owl, crickets, frogs and footsteps by surface.
 
 import type { MoodId } from './moods';
 
@@ -44,8 +44,11 @@ export class AudioEngine {
   private volMusic = 0.8;
   private chirpIn = 2;
   private cricketIn = 1;
-  private collectIdx = 0;
-  private collectAt = 0;
+  private owlIn = 9;
+  private frogIn = 3;
+  private flutterAt = 0;
+  private leaves!: { gain: GainNode; filter: BiquadFilterNode };
+  private drops!: GainNode;
   private intensity = 0;
 
   get ready() {
@@ -121,6 +124,8 @@ export class AudioEngine {
     this.wind = loop('bandpass', 420, 0.5);
     this.sea = loop('lowpass', 520, 0.3).gain;
     this.rain = loop('highpass', 2400, 0.4).gain;
+    this.leaves = loop('bandpass', 3200, 0.35);
+    this.drops = loop('bandpass', 900, 0.5).gain;
 
     this.nextStep = ctx.currentTime + 0.3;
     this.timer = window.setInterval(() => this.schedule(), 90);
@@ -281,47 +286,116 @@ export class AudioEngine {
 
   // --------------------------------------------------------------- ambience
   /** Per-frame world state -> ambience levels. */
-  update(dt: number, w: { day: number; vitality: number; shore: number; rain: number; speed: number; gliding: boolean; life: number }) {
+  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; winter: number }) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime;
-    const gust = 0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3);
-    const windLvl = 0.035 + gust * 0.03 + (1 - w.life) * 0.03 + (w.gliding ? 0.09 : 0) + Math.min(w.speed, 10) * 0.002;
-    this.wind.gain.gain.setTargetAtTime(windLvl, t, 0.4);
-    this.wind.filter.frequency.setTargetAtTime(340 + gust * 380 + (w.gliding ? 500 : 0), t, 0.5);
-    const lap = 0.6 + 0.4 * Math.sin(t * 0.75);
-    this.sea.gain.setTargetAtTime(w.shore * 0.14 * lap, t, 0.3);
-    this.rain.gain.setTargetAtTime(w.rain * 0.05, t, 0.6);
+    // Gusts arrive in the open air first, then run through the leaves.
+    const gust = (0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3)) * w.wind;
+    const late = (0.5 + 0.5 * Math.sin((t - 0.8) * 0.23) * Math.sin((t - 0.8) * 0.071 + 1.3)) * w.wind;
+    this.wind.gain.gain.setTargetAtTime(0.018 + gust * 0.03, t, 0.4);
+    this.wind.filter.frequency.setTargetAtTime(300 + gust * 300, t, 0.5);
+    this.leaves.gain.gain.setTargetAtTime(w.trees * (1 - w.winter * 0.7) * (0.004 + late * late * 0.022), t, 0.5);
+    this.leaves.filter.frequency.setTargetAtTime(2400 + late * 1300, t, 0.6);
+    this.sea.gain.setTargetAtTime(w.water * (0.022 + 0.012 * Math.sin(t * 1.9) * Math.sin(t * 0.7)), t, 0.3);
+    this.rain.gain.setTargetAtTime(w.rain * 0.045, t, 0.6);
+    this.drops.gain.setTargetAtTime(w.rain * (0.03 + w.trees * 0.035), t, 0.6);
 
-    // Birdsong returns with the colour.
     this.chirpIn -= dt;
     if (this.chirpIn <= 0) {
-      this.chirpIn = 1.2 + Math.random() * 5;
-      if (w.day > 0.4 && w.vitality > 0.45 && w.rain < 0.3) this.chirp(t);
+      const chorus = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5); // dawn chorus
+      this.chirpIn = (0.8 + Math.random() * 6) / (0.35 + w.birds + chorus);
+      if (w.day > 0.4 && w.rain < 0.35 && Math.random() > w.winter * 0.6) this.song(t, Math.floor(Math.random() * 5), w.hour);
     }
     this.cricketIn -= dt;
     if (this.cricketIn <= 0) {
-      this.cricketIn = 0.5 + Math.random() * 0.9;
-      if (w.day < 0.25 && w.vitality > 0.3) {
-        const f = 3900 + Math.random() * 600;
-        for (let i = 0; i < 4; i++) this.tone(this.sfxBus, 'sine', f, t + i * 0.055, 0.025, 0.006, 0.005, 0.03);
+      this.cricketIn = 0.4 + Math.random() * 0.8;
+      if (w.day < 0.4 && w.crickets && w.rain < 0.3) {
+        const f = 3900 + Math.random() * 600, out = this.panner(Math.random() * 1.6 - 0.8);
+        for (let i = 0; i < 4; i++) this.tone(out, 'sine', f, t + i * 0.055, 0.025, 0.006, 0.005, 0.03);
+      }
+    }
+    this.owlIn -= dt;
+    if (this.owlIn <= 0) {
+      this.owlIn = 16 + Math.random() * 30;
+      if (w.day < 0.3 && w.trees > 0.2 && w.rain < 0.3) {
+        const out = this.panner(Math.random() * 1.6 - 0.8, true), f = 330 + Math.random() * 60;
+        for (const [d, l] of [[0, 0.35], [0.75, 0.12], [0.98, 0.12], [1.2, 0.55]]) this.tone(out, 'sine', f, t + d, l, 0.05, 0.07, 0.18, { vibrato: 4, glide: f * 0.93 });
+      }
+    }
+    this.frogIn -= dt;
+    if (this.frogIn <= 0) {
+      this.frogIn = 0.7 + Math.random() * 3;
+      if (w.day < 0.4 && w.water > 0.15 && w.winter < 0.5) {
+        const out = this.panner(Math.random() * 1.6 - 0.8, true), f = 620 + Math.random() * 500;
+        for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) this.tone(out, 'triangle', f, t + i * 0.16, 0.05, 0.018 * w.water, 0.012, 0.06, { glide: f * 1.25 });
       }
     }
   }
 
-  private chirp(t: number) {
-    const base = 2400 + Math.random() * 1800;
-    const n = 2 + Math.floor(Math.random() * 4);
-    const out = this.reverb;
-    for (let i = 0; i < n; i++) {
-      const tt = t + i * (0.09 + Math.random() * 0.06);
-      const f = base * (1 + (Math.random() - 0.5) * 0.25);
-      this.tone(out, 'sine', f, tt, 0.06, 0.03, 0.008, 0.05, { glide: f * (Math.random() < 0.5 ? 1.35 : 0.75) });
+  private panner(p: number, wet = false): AudioNode {
+    const n = this.ctx!.createStereoPanner();
+    n.pan.value = p;
+    n.connect(this.sfxBus);
+    if (wet) n.connect(this.reverb);
+    return n;
+  }
+
+  /** Five kinds of song, each with its own phrase, so the forest never sounds like one bird. */
+  private song(t: number, kind: number, hour: number) {
+    const far = 0.35 + Math.random() * 0.65;
+    const out = this.panner(Math.random() * 1.8 - 0.9, true);
+    const v = 0.03 * far;
+    const n = (f: number, at: number, d: number, to: number, vol = v) => this.tone(out, 'sine', f, t + at, d, vol, Math.min(0.02, d * 0.3), 0.05, { glide: to });
+    if (kind === 0) {
+      // Robin: a run of quick, wandering whistles.
+      let at = 0;
+      for (let i = 0; i < 7 + Math.random() * 6; i++) {
+        const f = 2600 + Math.random() * 2600;
+        n(f, at, 0.05 + Math.random() * 0.12, f * (0.75 + Math.random() * 0.5));
+        at += 0.09 + Math.random() * 0.14;
+      }
+    } else if (kind === 1) {
+      // Great tit: two-note see-saw.
+      const f = 3300 + Math.random() * 500;
+      for (let i = 0; i < 4 + Math.random() * 3; i++) {
+        n(f * 1.28, i * 0.34, 0.1, f * 1.26);
+        n(f, i * 0.34 + 0.15, 0.13, f * 0.99);
+      }
+    } else if (kind === 2) {
+      // Wood pigeon: five soft, low coos.
+      const f = 430 + Math.random() * 40;
+      for (const [d, l] of [[0, 0.22], [0.4, 0.5], [1.05, 0.42], [1.65, 0.2], [2, 0.2]]) this.tone(out, 'triangle', f, t + d, l, 0.028 * far, 0.06, 0.12, { lp: 700, glide: f * 0.96 });
+    } else if (kind === 3) {
+      // Blackbird, richest at dawn and dusk: slow flute phrases with a scratchy end.
+      const rich = hour < 9 || hour > 16 ? 5 : 3;
+      let at = 0;
+      for (let i = 0; i < rich; i++) {
+        const f = 1500 + Math.random() * 1100, d = 0.14 + Math.random() * 0.2;
+        n(f, at, d, f * (0.85 + Math.random() * 0.35), v * 1.3);
+        at += d + 0.06;
+      }
+      for (let i = 0; i < 4; i++) n(5200 + Math.random() * 1500, at + i * 0.04, 0.02, 4600, v * 0.4);
+    } else {
+      // Cuckoo, now and then.
+      if (Math.random() < 0.5) return;
+      for (let i = 0; i < 3; i++) {
+        this.tone(out, 'sine', 700, t + i * 1.25, 0.14, 0.03 * far, 0.03, 0.12);
+        this.tone(out, 'sine', 560, t + i * 1.25 + 0.36, 0.2, 0.03 * far, 0.03, 0.14);
+      }
     }
+  }
+  /** Small birds taking off. */
+  flutter() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (t - this.flutterAt < 0.4) return;
+    this.flutterAt = t;
+    for (let i = 0; i < 11; i++) this.noiseHit(this.sfxBus, t + i * 0.045, 0.04, 0.05 * (1 - i / 13), 'bandpass', 1500 + Math.random() * 500, 800, 0.8);
   }
 
   // -------------------------------------------------------------------- sfx
-  footstep(surface: 'grass' | 'sand' | 'stone' | 'water', run: boolean) {
+  footstep(surface: 'grass' | 'sand' | 'leaves' | 'snow' | 'water', run: boolean) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const v = (run ? 0.085 : 0.055) * (0.8 + Math.random() * 0.4);
@@ -329,55 +403,19 @@ export class AudioEngine {
       this.noiseHit(this.sfxBus, t, 0.26, v * 1.5, 'bandpass', 900 + Math.random() * 300, 380, 0.9);
     } else if (surface === 'sand') {
       this.noiseHit(this.sfxBus, t, 0.12, v, 'bandpass', 700 + Math.random() * 200, 500, 0.7);
-    } else if (surface === 'stone') {
-      this.noiseHit(this.sfxBus, t, 0.05, v * 1.2, 'bandpass', 1500 + Math.random() * 400, 900, 2);
-      this.tone(this.sfxBus, 'sine', 140, t, 0.03, v * 0.7, 0.003, 0.06, { glide: 70 });
+    } else if (surface === 'snow') {
+      for (let i = 0; i < 5; i++) this.noiseHit(this.sfxBus, t + i * 0.028 + Math.random() * 0.01, 0.05, v * 0.9, 'bandpass', 1300 + Math.random() * 900, 900, 1.6);
+    } else if (surface === 'leaves') {
+      for (let i = 0; i < 6; i++) this.noiseHit(this.sfxBus, t + Math.random() * 0.13, 0.025 + Math.random() * 0.04, v * (0.5 + Math.random()), 'bandpass', 2600 + Math.random() * 3200, 2000, 1.4);
+      this.tone(this.sfxBus, 'sine', 100, t, 0.03, v * 0.4, 0.003, 0.06, { glide: 60 });
     } else {
       this.noiseHit(this.sfxBus, t, 0.11, v, 'bandpass', 2300 + Math.random() * 900, 1300, 0.8);
       this.tone(this.sfxBus, 'sine', 110, t, 0.03, v * 0.5, 0.003, 0.06, { glide: 60 });
     }
   }
-  jump() {
-    if (!this.ctx) return;
-    this.noiseHit(this.sfxBus, this.ctx.currentTime, 0.24, 0.06, 'bandpass', 500, 1700, 1.2);
-  }
-  land(strength: number) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    this.tone(this.sfxBus, 'sine', 120, t, 0.06, 0.1 + strength * 0.25, 0.003, 0.12, { glide: 45 });
-    this.noiseHit(this.sfxBus, t, 0.16, 0.05 + strength * 0.08, 'lowpass', 1400, 300);
-  }
-  /** Each mote in quick succession climbs the scale. */
-  collect() {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    if (t - this.collectAt > 9) this.collectIdx = 0;
-    this.collectAt = t;
-    const n = PENTA[Math.min(PENTA.length - 1, this.collectIdx++ + 2)];
-    this.bell(this.reverb, n, t, 0.16, 2.2);
-    this.bell(this.sfxBus, n, t, 0.08, 1.2);
-    this.bell(this.reverb, n + 7, t + 0.09, 0.07, 1.8);
-    this.noiseHit(this.reverb, t, 0.5, 0.02, 'highpass', 6000);
-  }
   deliver(i: number) {
     if (!this.ctx) return;
     this.bell(this.reverb, PENTA[Math.min(PENTA.length - 1, i + 3)] + 12, this.ctx.currentTime, 0.12, 2.5);
-  }
-  /** The swell when a grove wakes: a rising chord, shimmer and sub. */
-  awaken(finale = false) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const out = this.reverb;
-    const notes = finale ? [38, 50, 57, 62, 66, 69, 74, 78, 81] : [38, 50, 57, 62, 66, 69, 74];
-    notes.forEach((n, i) => {
-      this.tone(out, 'sawtooth', mtof(n), t + i * 0.35, 6.5 - i * 0.2, 0.035, 2.6, 3.5, { lp: 1600, detune: i % 2 ? 6 : -6 });
-      this.tone(out, 'sine', mtof(n), t + i * 0.35, 6.5, 0.05, 2.2, 3.5);
-    });
-    this.tone(this.sfxBus, 'sine', 55, t, 6, 0.2, 2.5, 2.5, { glide: 73.4 });
-    for (let i = 0; i < (finale ? 32 : 20); i++) {
-      this.bell(out, PENTA[(i * 3) % PENTA.length] + 12, t + 1.6 + i * 0.26 + Math.random() * 0.08, 0.05, 2.4);
-    }
-    this.noiseHit(out, t + 0.2, 5.5, 0.05, 'bandpass', 300, 5200, 0.7);
   }
   plantFeeling() {
     if (!this.ctx) return;
@@ -391,12 +429,6 @@ export class AudioEngine {
     else if (kind === 'click') this.bell(this.sfxBus, 86, t, 0.06, 0.5);
     else if (kind === 'open') this.noiseHit(this.sfxBus, t, 0.2, 0.03, 'bandpass', 800, 2600, 1.5);
     else this.noiseHit(this.sfxBus, t, 0.18, 0.03, 'bandpass', 2400, 700, 1.5);
-  }
-  touchHeart() {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    [50, 57, 62, 69, 74, 81].forEach((n, i) => this.bell(this.reverb, n, t + i * 0.22, 0.12, 3.5));
-    this.tone(this.reverb, 'sine', 73.4, t, 4, 0.15, 1.2, 2.5);
   }
 
   dispose() {

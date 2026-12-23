@@ -1,6 +1,7 @@
 // Save data for the grove.
 
 import type { MoodId } from './moods';
+import { dry } from './terrain';
 
 export interface TreeSave {
   id: number;
@@ -12,6 +13,14 @@ export interface TreeSave {
   rot: number;
   /** 0 = just planted, 1 = full grown. */
   growth: number;
+}
+export interface Settings {
+  quality: 'auto' | 'low' | 'medium' | 'high';
+  /** drift: the day moves on while you watch. clock: always your real time. */
+  time: 'drift' | 'clock';
+  hemisphere: 'north' | 'south';
+  season: 'auto' | 'spring' | 'summer' | 'autumn' | 'winter';
+  music: boolean;
 }
 export interface Save {
   v: 2;
@@ -25,23 +34,52 @@ export interface Save {
   /** Creatures the player has already been told about. */
   met: string[];
   tutorial: number;
+  settings: Settings;
+  /** Everything ever felt here, kept even when a tree is let go: [time, mood]. */
+  log: [number, MoodId][];
+  /** Trodden ground, packed 4 bits per cell. */
+  paths: string;
 }
 
 const KEY = 'moodgarden.grove.v1';
 /** Seconds of play (or away time) for a tree to reach full size. */
 export const GROW_SECONDS = 300;
-export const GARDEN_RADIUS = 56;
-export const MAX_TREES = 60;
+export const GARDEN_RADIUS = 74;
+export const MAX_TREES = 120;
+
+/** A first guess from the time zone; it can be changed in Settings. */
+function guessHemisphere(): 'north' | 'south' {
+  try {
+    const now = new Date();
+    const jan = new Date(now.getFullYear(), 0, 1).getTimezoneOffset();
+    const jul = new Date(now.getFullYear(), 6, 1).getTimezoneOffset();
+    if (jan !== jul) return jan < jul ? 'south' : 'north'; // whoever is on summer time in January is south
+    return /^(Australia|Antarctica)|Auckland|Johannesburg|Sao_Paulo|Buenos|Santiago|Lima|Jakarta|Maputo|Harare/.test(Intl.DateTimeFormat().resolvedOptions().timeZone) ? 'south' : 'north';
+  } catch {
+    return 'north';
+  }
+}
 
 export function freshSave(): Save {
-  return { v: 2, trees: [], nextId: 1, px: 0, pz: 6, yaw: Math.PI, lastSeen: Date.now(), sound: true, met: [], tutorial: 0 };
+  return {
+    v: 2, trees: [], nextId: 1, px: 0, pz: 6, yaw: 0.55, lastSeen: Date.now(), sound: true, met: [], tutorial: 0,
+    settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true }, log: [], paths: '',
+  };
 }
 export function loadSave(): Save {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const s = JSON.parse(raw) as Save;
-      if (s.v === 2 && Array.isArray(s.trees)) return s;
+      const s = JSON.parse(raw) as Partial<Save>;
+      if (s.v === 2 && Array.isArray(s.trees)) {
+        const f = freshSave();
+        const out: Save = { ...f, ...s, settings: { ...f.settings, ...s.settings } } as Save;
+        // Groves from before the pond existed: move any drowned tree to the bank, and seed the log.
+        for (const t of out.trees) [t.x, t.z] = dry(t.x, t.z, 2);
+        [out.px, out.pz] = dry(out.px, out.pz);
+        if (!s.log) out.log = out.trees.map((t) => [t.planted, t.mood]);
+        return out;
+      }
     }
   } catch {
     /* storage unavailable or corrupt */
@@ -74,3 +112,4 @@ export function applyAway(s: Save): number {
   }
   return grown;
 }
+export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();

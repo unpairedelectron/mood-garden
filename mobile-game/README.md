@@ -1,48 +1,46 @@
 # Mood Garden — mobile game
 
-Plant a forest from how you feel, then walk through it. Built for phones: first-person, one thumb to walk,
+Plant a forest from how you feel, then walk through it. First person, built for phones: left stick to walk,
 drag to look.
 
 ## How it plays
 
-1. **Walk** the clearing with the left stick; drag anywhere to look around.
-2. **Tap Plant** and say how you feel (Joy, Calm, Love, Hope, Courage or Sorrow), with a few words if you like.
-   A tree of that feeling is planted a few paces ahead. Each feeling grows a different species.
-3. **It grows on its own** — about five minutes to full size, and it keeps growing while the app is closed.
-4. **The forest fills itself in.** Ferns, shrubs and flowers appear around each tree as it matures, and leaf
-   litter replaces grass beneath it. You never place these.
-5. **Wildlife arrives when the forest suits it**:
+1. **Tap Plant** and say how you feel, with a few words if you like. A tree goes in a few paces ahead.
+
+   | Feeling | Tree | Through the year |
+   | --- | --- | --- |
+   | Joy | Golden oak | turns gold in autumn, thins in winter |
+   | Calm | Shade tree | turns deep orange |
+   | Love | Jacaranda | flowers violet in spring |
+   | Hope | Fir | evergreen |
+   | Courage | Tall pine | evergreen |
+   | Sorrow | Old olive | keeps most of its leaves |
+
+2. **It grows in about five minutes**, and keeps growing while the game is closed. Your first tree of the day
+   gets a head start.
+3. **The forest fills itself in.** Ferns, shrubs, flowers and leaf litter gather round each tree. Where you
+   walk often, a path wears into the grass.
+4. **Wildlife moves in** when the forest suits it:
 
    | Creature | Arrives when |
    | --- | --- |
-   | Butterflies | two trees are grown, or one flowering tree |
-   | Bees | a flowering tree (Love or Sorrow) is grown |
-   | Crickets | two trees are grown (heard after dark) |
-   | Fireflies | three trees are grown (seen at night) |
-   | Songbirds | four trees are grown |
-   | A passing flock | six grown trees of at least three kinds |
+   | Butterflies | two trees are grown, or one that flowers |
+   | Bees | a jacaranda or old olive is grown |
+   | Crickets, fireflies | two and three trees are grown (after dark) |
+   | Songbirds | four trees are grown; they scatter if you walk at them |
+   | Dragonflies | two trees are grown near the pond |
+   | A passing flock | six trees of three kinds are grown |
+   | Spotted deer | eight trees are grown; stand still and they come closer |
+   | A fox | ten trees are grown (dusk to dawn) |
+   | The stag | fourteen trees are grown, three of them conifers |
 
-Stand in front of a tree to see what you felt and wrote when you planted it. The menu lists who lives in your
-grove and what would attract the next arrival. The sky overhead is chosen by your phone's clock (misty
-morning, day, sunset, moonlit night) and the music adds an instrument for each kind of feeling that has grown.
+5. **The world keeps moving.** The day drifts from your real time at an hour a minute (or follows your clock),
+   weather passes through (clear, breeze, mist, rain, snow in winter), and the seasons follow the calendar.
 
-## How it looks the way it does
+From the menu: **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
+zoom and take a picture. **Your year** shows what you have felt month by month, and still counts trees you let go.
 
-The visuals come from photo-scanned, CC0 assets from [Poly Haven](https://polyhaven.com):
-
-- **Trees** are scans of 80 thousand to 3.9 million triangles each, far too heavy for a phone. `tools/bake.ts`
-  renders each one from eight directions into an *impostor atlas* (colour, surface normals and a sky-exposure
-  map). In game a tree is one quad that picks and blends the two nearest views and is re-lit by the current
-  sun and sky, so it costs two triangles and still casts a correct shadow.
-- **Ferns, shrubs, flowers, rocks, stumps and grass** are the real scanned meshes, simplified and
-  meshopt-compressed, drawn with GPU instancing.
-- **Sky and lighting** are HDRI photographs: the sky you see is the photo, the same image lights the scene, and
-  the sun direction, fog colour and ambient colour are measured from it.
-- **Ground** is scanned PBR texture, sampled at two scales to hide tiling.
-
-All of it is about 15 MB. The limits are real: trees are flat cards, so they look best from a few metres away
-and less convincing when you stand directly under one, and there are no mammals because no free, animated,
-photoreal animal models were available to me (insects and birds are procedural).
+Saves live on the device. There is no account and nothing is sent anywhere.
 
 ## Run it
 
@@ -51,47 +49,69 @@ npm install
 npm run dev
 ```
 
-The dev server prints a network address; open it on a phone on the same Wi-Fi. Add `?hour=17.5` to preview a
-time of day.
+Open the network address it prints on a phone on the same Wi-Fi. `npm run build` writes a static site to
+`dist/`; served over HTTPS it can be added to the home screen and played offline.
 
-```bash
-npm run build
-```
+URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear, breeze, mist, rain),
+`?quality=low` (low, medium, high), `?fixedres`.
 
-`dist/` is a static site. Host it over HTTPS and use "Add to Home Screen" for a full-screen, offline-capable
-install, or wrap the folder with Capacitor for store builds.
+## How it is drawn
 
-### Re-baking trees
+- **Trees** are Poly Haven scans of 1 to 5 million triangles. `tools/` turns each into two things. Far away, one
+  quad showing the nearest two of eight photographs. Within about 20 m, the real scanned trunk (4,200
+  triangles) carrying 196 leaf clusters, each photographed from the scan and hung where it grew, so you can
+  walk under the branches. Both are lit from baked normals and sky exposure by the current sun and sky.
+- **Ferns, flowers, shrubs, stones and logs** are the scanned meshes, simplified and instanced. **Grass** is
+  tufts photographed from scanned blades.
+- **Sky** blends five photographs. Sun direction, haze and ambient light are measured from them.
+- **Animals** start from CC0 models by Quaternius and are welded, subdivided, smoothed and repainted at load.
+- **Finish**: HDR, light shafts, bloom, film grade. Three quality levels; Auto lowers resolution first, then
+  detail, if the frame rate drops.
 
-Download a Poly Haven model's glTF into `tools/raw/<asset>/`, start the dev server on port 5197, then:
+### Limits
 
-```bash
-node tools/bake.mjs <asset>
-```
-
-This writes `<asset>_albedo.webp`, `<asset>_normal.webp` and `<asset>.json` into `public/assets/trees/`.
-It needs Playwright with Chromium available.
+- Frame rate has only been measured in a software renderer, never on a phone. One frame costs roughly 0.5 to
+  0.9 million triangles and 250 to 280 draw calls depending on quality.
+- Leaves very close to your face dissolve rather than turning blurry.
+- All sound is synthesised, including the birds. Field recordings would be a real improvement.
+- The animals are good at a few metres and simple up close. Small birds and insects are procedural.
 
 ## Source
 
 ```
 src/
-├── main.ts      # HUD, sheets, joystick, boot
-├── world.ts     # renderer, HDRI lighting, ground, walking, frame loop
-├── forest.ts    # impostor trees, instanced understory and grass
-├── life.ts      # wildlife and the conditions that bring it
-├── terrain.ts   # height field
-├── state.ts     # save data and away-time growth
-├── audio.ts     # synthesised score and sound
-└── moods.ts     # the six feelings and their trees
-tools/           # offline impostor baker (not shipped)
-public/assets/   # baked trees, optimised models, skies, ground textures
+├── main.ts      # HUD, sheets, joystick, photo, year view, boot
+├── world.ts     # renderer, ground, walking, paths, memory walk, frame loop
+├── env.ts       # time, weather, seasons, sky, shared lighting for every material
+├── forest.ts    # trees near and far, undergrowth, grass
+├── animals.ts   # deer, stag, fox, songbirds
+├── life.ts      # who lives here and why; insects and the flock
+├── pond.ts, weather.ts, post.ts, terrain.ts, state.ts, moods.ts, audio.ts
+tools/           # offline asset pipeline (not shipped)
 ```
 
-## Asset credits
+### Rebuilding the assets
 
-All from Poly Haven, licensed CC0: island_tree_02, tree_small_02, jacaranda_tree, fir_sapling,
-quiver_tree_02, searsia_lucida, fern_02, shrub_02/03/04, flower_gazania, dandelion_01,
-periwinkle_plant, rock_07, rock_moss_set_01, tree_stump_01, grass_medium_01; textures forrest_ground_01
-and leaves_forest_ground; HDRIs kloofendal_misty_morning_puresky, qwantani_mid_morning_puresky,
-belfast_sunset_puresky and qwantani_moon_noon_puresky.
+Needs Python with numpy and scipy, Playwright with Chromium, and Poly Haven glTF folders in
+`tools/raw/<asset>/` with their separate alpha maps in `textures/`. With a dev server on port 5197:
+
+```bash
+python3 tools/prep.py island_tree_02 0 joy   # slim the scan, cluster its canopy
+node tools/bake.mjs joy                      # photograph the far views and leaf clusters
+node tools/trunk.mjs joy                     # simplify the trunk
+node tools/plants.mjs                        # undergrowth, animals, ground
+node tools/sky.mjs <folder of .hdr and .jpg>
+```
+
+Sources: joy `island_tree_02`, calm `tree_small_02`, love `jacaranda_tree`, hope `fir_tree_01` (variant 1),
+courage `pine_tree_01` (variant 1), sorrow `island_tree_01`.
+
+## Credits
+
+Poly Haven, CC0: the trees above; fern_02, shrub_02, shrub_03, shrub_04, searsia_lucida, flower_gazania,
+dandelion_01, celandine_01, periwinkle_plant, rock_07, rock_moss_set_01, tree_stump_01, dead_tree_trunk,
+grass_medium_01, grass_medium_02; textures forrest_ground_01, forest_leaves_03, leaves_forest_ground,
+forest_ground_04; skies kloofendal_misty_morning, kloofendal_48d_partly_cloudy, kloofendal_overcast,
+belfast_sunset, qwantani_moon_noon (pure sky versions).
+
+Quaternius, CC0: deer, stag and fox, taken from the npm package `@netforge/asset-library-files`.

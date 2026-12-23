@@ -2,11 +2,12 @@
 // the player: each creature has a condition, and arrives once the grove meets it.
 
 import * as THREE from 'three';
+import { Animals } from './animals';
+import { U, natural } from './env';
 import type { Forest } from './forest';
-import { LIGHT } from './forest';
 import { MOOD_BY_ID } from './moods';
 import type { TreeSave } from './state';
-import { heightAt } from './terrain';
+import { POND, heightAt, shore } from './terrain';
 
 export interface Creature {
   id: string;
@@ -20,6 +21,7 @@ interface Stats {
   flowering: number;
   conifers: number;
   kinds: number;
+  pond: number;
 }
 
 function wingTexture(kind: number): THREE.CanvasTexture {
@@ -124,29 +126,33 @@ void main() {
     if (d > 1.) discard;
     gl_FragColor = vec4(mix(vec3(.5, .36, .05), vec3(.05, .04, .03), step(.45, fract(gl_PointCoord.x * 2.5))) * vA, vA);
   }
-  #include <colorspace_fragment>
 }`;
 
 export class Wildlife {
   readonly group = new THREE.Group();
+  readonly animals = new Animals();
   readonly creatures: Creature[] = [
     { id: 'butterflies', name: 'Butterflies', needs: 'Two grown trees, or one that flowers', here: false },
-    { id: 'bees', name: 'Bees', needs: 'A flowering tree (Love or Sorrow), grown', here: false },
-    { id: 'crickets', name: 'Crickets', needs: 'Two grown trees — listen after dark', here: false },
-    { id: 'fireflies', name: 'Fireflies', needs: 'Three grown trees — visit at night', here: false },
+    { id: 'bees', name: 'Bees', needs: 'A grown jacaranda or old olive (Love, Sorrow)', here: false },
+    { id: 'crickets', name: 'Crickets', needs: 'Two grown trees. Listen after dark', here: false },
+    { id: 'fireflies', name: 'Fireflies', needs: 'Three grown trees. Look at night', here: false },
     { id: 'songbirds', name: 'Songbirds', needs: 'Four grown trees', here: false },
+    { id: 'dragonflies', name: 'Dragonflies', needs: 'Two grown trees near the pond', here: false },
     { id: 'flock', name: 'A passing flock', needs: 'Six grown trees of at least three kinds', here: false },
+    { id: 'deer', name: 'Spotted deer', needs: 'Eight grown trees', here: false },
+    { id: 'fox', name: 'A fox', needs: 'Ten grown trees. It comes out from dusk to dawn', here: false },
+    { id: 'stag', name: 'The stag', needs: 'Fourteen grown trees, three of them conifers', here: false },
   ];
   private butterflies: Butterfly[] = [];
-  private wingMats: THREE.MeshStandardMaterial[] = [];
+  private wingMats: THREE.Material[] = [];
   private wingGeo: THREE.BufferGeometry;
   private spots: THREE.Vector3[] = [];
-  private stats: Stats = { grown: 0, flowering: 0, conifers: 0, kinds: 0 };
+  private stats: Stats = { grown: 0, flowering: 0, conifers: 0, kinds: 0, pond: 0 };
   private night = false;
   private fire: THREE.Points;
   private bees: THREE.Points;
-  private fireU = { uCenter: { value: new THREE.Vector3() }, uTime: LIGHT.uTime, uPx: { value: 800 }, uShow: { value: 0 }, uMode: { value: 0 } };
-  private beeU = { uCenter: this.fireU.uCenter, uTime: LIGHT.uTime, uPx: this.fireU.uPx, uShow: { value: 0 }, uMode: { value: 1 } };
+  private fireU = { uCenter: { value: new THREE.Vector3() }, uTime: U.uTime, uPx: { value: 800 }, uShow: { value: 0 }, uMode: { value: 0 } };
+  private beeU = { uCenter: this.fireU.uCenter, uTime: U.uTime, uPx: this.fireU.uPx, uShow: { value: 0 }, uMode: { value: 1 } };
   private beeCount = 0;
   private flock = new THREE.Group();
   private flockT = 20;
@@ -156,7 +162,7 @@ export class Wildlife {
 
   constructor() {
     for (let i = 0; i < 4; i++) {
-      this.wingMats.push(new THREE.MeshStandardMaterial({ map: wingTexture(i), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }));
+      this.wingMats.push(natural(new THREE.MeshLambertMaterial({ map: wingTexture(i), alphaTest: 0.5, side: THREE.DoubleSide }), { key: 'wing', translucent: 0.8 }));
     }
     // Wing plane hinged along its inner edge.
     this.wingGeo = new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0).rotateX(-Math.PI / 2);
@@ -183,12 +189,16 @@ export class Wildlife {
     };
     this.fire = mkPoints(46, this.fireU, true);
     this.bees = mkPoints(36, this.beeU, false);
-    this.group.add(this.fire, this.bees, this.flock);
+    this.group.add(this.fire, this.bees, this.flock, this.animals.group);
+    this.fire.layers.set(1);
+    this.bees.layers.set(1);
+    this.buildDragonflies();
 
     // Distant birds read as silhouettes, so simple swept wings are enough.
     const birdGeo = new THREE.BufferGeometry();
     birdGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.25, 0, 0, -0.2, 0.75, 0.06, -0.12, 0, 0, 0.25, -0.75, 0.06, -0.12, 0, 0, -0.2], 3));
-    const birdMat = new THREE.MeshBasicMaterial({ color: 0x15161a, side: THREE.DoubleSide, fog: true });
+    birdGeo.computeVertexNormals();
+    const birdMat = natural(new THREE.MeshLambertMaterial({ color: 0x15161a, side: THREE.DoubleSide }), { key: 'flock' });
     for (let i = 0; i < 9; i++) {
       const b = new THREE.Mesh(birdGeo, birdMat);
       b.position.set((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2.2, Math.sin(i) * 0.8, -Math.ceil(i / 2) * 1.8);
@@ -211,6 +221,7 @@ export class Wildlife {
       flowering: grown.filter((t) => MOOD_BY_ID[t.mood].flowering).length,
       conifers: grown.filter((t) => MOOD_BY_ID[t.mood].conifer).length,
       kinds: new Set(grown.map((t) => t.mood)).size,
+      pond: grown.filter((t) => shore(t.x, t.z) < 10).length,
     };
     forest.flowerSpots(trees, this.spots);
     const s = this.stats;
@@ -220,18 +231,30 @@ export class Wildlife {
       crickets: s.grown >= 2,
       fireflies: s.grown >= 3,
       songbirds: s.grown >= 4,
+      dragonflies: s.pond >= 2,
       flock: s.grown >= 6 && s.kinds >= 3,
+      deer: s.grown >= 8,
+      fox: s.grown >= 10,
+      stag: s.grown >= 14 && s.conifers >= 3,
     };
     for (const c of this.creatures) c.here = here[c.id];
 
+    const cold = U.uWinter.value > 0.5;
+    const wet = U.uWet.value > 0.5;
+    this.animals.setWant(
+      { deer: here.deer ? (s.grown >= 12 ? 3 : 2) : 0, stag: here.stag ? 1 : 0, fox: here.fox && (night || this.dusk) ? 1 : 0 },
+      here.songbirds && !night && !wet ? Math.min(6, 2 + Math.floor(s.grown / 4)) : 0,
+    );
+    for (const f of this.dragon) f.root.visible = here.dragonflies && !night && !cold && !wet;
+
     // Butterflies: more with every flowering tree.
-    const want = here.butterflies && !night ? Math.min(12, 2 + s.flowering * 2 + Math.floor(s.grown / 2)) : 0;
+    const want = here.butterflies && !night && !cold && !wet ? Math.min(12, 2 + s.flowering * 2 + Math.floor(s.grown / 2)) : 0;
     while (this.butterflies.length < want) this.addButterfly();
     while (this.butterflies.length > want) this.group.remove(this.butterflies.pop()!.root);
 
     // Bees hover at flower spots.
     const pos = this.bees.geometry.attributes.position as THREE.BufferAttribute;
-    this.beeCount = here.bees && !night ? Math.min(pos.count, this.spots.length * 3) : 0;
+    this.beeCount = here.bees && !night && !cold && !wet ? Math.min(pos.count, this.spots.length * 3) : 0;
     for (let i = 0; i < this.beeCount; i++) {
       const sp = this.spots[i % this.spots.length];
       pos.setXYZ(i, sp.x, sp.y + 0.1, sp.z);
@@ -256,9 +279,55 @@ export class Wildlife {
     this.butterflies.push({ root, left, right, target: start.clone(), vel: new THREE.Vector3(), rest: 0, seed: Math.random() * 100 });
   }
 
+  dusk = false;
+  private dragon: { root: THREE.Group; wings: THREE.Mesh[]; to: THREE.Vector3; wait: number; seed: number }[] = [];
+  private buildDragonflies() {
+    const body = new THREE.CylinderGeometry(0.035, 0.018, 1, 6).rotateX(Math.PI / 2).translate(0, 0, -0.3);
+    const thorax = new THREE.SphereGeometry(0.09, 8, 6).scale(1, 1, 1.6).translate(0, 0, 0.22);
+    const wing = new THREE.CircleGeometry(0.5, 12).scale(1, 0.17, 1).rotateX(-Math.PI / 2).translate(0.5, 0, 0);
+    const skin = [0x1f7fa8, 0x3a9a5a, 0xa83a2a].map((c) => natural(new THREE.MeshLambertMaterial({ color: c }), { key: 'dragon' }));
+    const gauze = natural(new THREE.MeshLambertMaterial({ color: 0xcfe6ee, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }), { key: 'gauze' });
+    for (let i = 0; i < 5; i++) {
+      const root = new THREE.Group();
+      root.add(new THREE.Mesh(body, skin[i % 3]), new THREE.Mesh(thorax, skin[i % 3]));
+      const wings: THREE.Mesh[] = [];
+      for (const [s, z] of [[1, 0.28], [-1, 0.28], [1, 0.1], [-1, 0.1]]) {
+        const w = new THREE.Mesh(wing, gauze);
+        w.scale.x = s;
+        w.position.z = z;
+        wings.push(w);
+        root.add(w);
+      }
+      root.scale.setScalar(0.085);
+      root.position.set(POND.x + i * 2 - 4, POND.level + 0.6, POND.z + 5);
+      root.visible = false;
+      this.group.add(root);
+      this.dragon.push({ root, wings, to: root.position.clone(), wait: i, seed: i * 1.7 });
+    }
+  }
+  private updateDragonflies(dt: number, time: number) {
+    for (const f of this.dragon) {
+      if (!f.root.visible) continue;
+      f.wait -= dt;
+      const p = f.root.position;
+      if (f.wait <= 0) {
+        // Hover, then dart somewhere else over the water.
+        const a = Math.random() * 6.28, d = Math.random() * POND.r * 1.05;
+        f.to.set(POND.x + Math.cos(a) * d, POND.level + 0.25 + Math.random() * 1.1, POND.z + Math.sin(a) * d);
+        f.wait = 1 + Math.random() * 3.5;
+        f.root.rotation.y = Math.atan2(f.to.x - p.x, f.to.z - p.z);
+      }
+      p.lerp(f.to, 1 - Math.exp(-dt * 3.4));
+      p.y += Math.sin(time * 7 + f.seed) * dt * 0.12;
+      f.wings.forEach((w, i) => (w.rotation.z = (i % 2 ? -1 : 1) * Math.sin(time * 95 + f.seed + (i > 1 ? 1.6 : 0)) * 0.42));
+    }
+  }
+
   /** Returns ids of creatures seen for the first time this frame. */
-  update(dt: number, time: number, camera: THREE.Camera, walker: THREE.Vector3): string[] {
+  update(dt: number, time: number, walker: THREE.Vector3, speed: number, solid: [number, number, number][]): string[] {
     const arrivals: string[] = [];
+    this.animals.update(dt, walker, speed, solid);
+    this.updateDragonflies(dt, time);
     for (const c of this.creatures) {
       if (c.here && !this.told.has(c.id)) {
         this.told.add(c.id);
@@ -266,7 +335,7 @@ export class Wildlife {
       }
     }
     this.fireU.uCenter.value.copy(walker).y += 1.4;
-    const wantFire = this.night && this.stats.grown >= 3 ? 1 : 0;
+    const wantFire = this.night && this.stats.grown >= 3 && U.uWinter.value < 0.5 ? 1 : 0;
     this.fireU.uShow.value += (wantFire - this.fireU.uShow.value) * Math.min(1, dt);
     this.fire.visible = this.fireU.uShow.value > 0.01;
 
@@ -308,7 +377,7 @@ export class Wildlife {
     }
 
     // Now and then a flock crosses high overhead.
-    const hasFlock = this.creatures[5].here && !this.night;
+    const hasFlock = this.creatures.find((c) => c.id === 'flock')!.here && !this.night;
     this.flockT -= dt;
     if (hasFlock && this.flockT <= 0 && !this.flock.visible) {
       const a = Math.random() * Math.PI * 2;
@@ -326,7 +395,6 @@ export class Wildlife {
         this.flockT = 35 + Math.random() * 50;
       }
     }
-    void camera;
     return arrivals;
   }
 }

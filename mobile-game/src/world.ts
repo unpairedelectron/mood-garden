@@ -1,37 +1,31 @@
-// The grove: renderer, real-sky lighting, ground, first-person walking and
-// the frame loop that grows the forest.
+// The grove itself: renderer, ground, walking, growing, the memory walk and
+// the frame loop that ties sky, forest, water and wildlife together.
 
 import * as THREE from 'three';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { AudioEngine } from './audio';
-import { Forest, LIGHT } from './forest';
+import { Environment, U, natural, qs } from './env';
+import { Forest, treeHeight, type Detail } from './forest';
 import { Wildlife } from './life';
 import { MOOD_BY_ID, type MoodId } from './moods';
-import { GARDEN_RADIUS, GROW_SECONDS, MAX_TREES, writeSave, type Save, type TreeSave } from './state';
-import { WORLD, heightAt, heightTexture, terrainGeometry } from './terrain';
+import { Pond } from './pond';
+import { Post } from './post';
+import { GARDEN_RADIUS, GROW_SECONDS, MAX_TREES, sameDay, writeSave, type Save, type TreeSave } from './state';
+import { HILL, POND, WORLD, heightAt, heightTexture, shore, terrainGeometry } from './terrain';
+import { Air } from './weather';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/`;
 
-interface SkyDef {
-  file: string;
-  from: number;
-  sun: number;
-  exposure: number;
-  fog: number;
-  night: number;
-  bg: number;
-}
-// Which photographed sky is overhead at each (real, local) hour.
-const SKIES: SkyDef[] = [
-  { file: 'kloofendal_misty_morning_puresky', from: 5, sun: 4.2, exposure: 0.95, fog: 0.011, night: 0, bg: 1 },
-  { file: 'qwantani_mid_morning_puresky', from: 9, sun: 6.0, exposure: 0.8, fog: 0.005, night: 0, bg: 1 },
-  { file: 'belfast_sunset_puresky', from: 16.75, sun: 5.2, exposure: 1.0, fog: 0.006, night: 0, bg: 1 },
-  { file: 'qwantani_moon_noon_puresky', from: 19.75, sun: 1.8, exposure: 1.5, fog: 0.008, night: 1, bg: 0.55 },
-];
-function skyFor(hour: number): SkyDef {
-  let s = SKIES[SKIES.length - 1];
-  for (const k of SKIES) if (hour >= k.from) s = k;
-  return s;
+type Tier = 'low' | 'medium' | 'high';
+interface TierSpec extends Detail { shadow: number; extent: number; samples: number; glow: boolean; mirror: number; dpr: number; air: number }
+const TIERS: Record<Tier, TierSpec> = {
+  low: { near: 14, maxNear: 5, floor: 17, grass: 1700, tile: 25, tex: 1024, shadow: 1024, extent: 24, samples: 0, glow: false, mirror: 256, dpr: 1.25, air: 0.5 },
+  medium: { near: 20, maxNear: 9, floor: 25, grass: 4600, tile: 34, tex: 1536, shadow: 2048, extent: 30, samples: 2, glow: true, mirror: 512, dpr: 1.75, air: 1 },
+  high: { near: 28, maxNear: 15, floor: 36, grass: 9000, tile: 44, tex: 2048, shadow: 2048, extent: 34, samples: 4, glow: true, mirror: 1024, dpr: 2, air: 1.4 },
+};
+function autoTier(): Tier {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  if ((nav.deviceMemory ?? 8) <= 3 || (nav.hardwareConcurrency ?? 8) <= 4) return 'low';
+  return window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
 }
 
 export interface WorldEvents {
@@ -39,25 +33,39 @@ export interface WorldEvents {
   change: () => void;
   caption: (tree: TreeSave | null) => void;
   met: (creature: string) => void;
+  tour: (step: { i: number; n: number; tree: TreeSave } | null) => void;
 }
+const WEAR = 256;
 
 export class World {
-  readonly forest = new Forest();
-  readonly life: Wildlife;
+  readonly life = new Wildlife();
+  env!: Environment;
+  forest!: Forest;
+  tier: Tier;
+  /** False while the title card is up: the camera drifts and nothing grows. */
+  active = false;
+  persist = true;
+  photo = false;
+  zoom = 1;
+  pos = new THREE.Vector3();
+  yaw = 0;
+  pitch = 0.02;
   private renderer: THREE.WebGLRenderer;
+  private post!: Post;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(62, 1, 0.08, 400);
+  private camera = new THREE.PerspectiveCamera(62, 1, 0.08, 420);
   private canvas: HTMLCanvasElement;
   private save: Save;
   private audio: AudioEngine;
   private ev: WorldEvents;
-  private sun = new THREE.DirectionalLight(0xffffff, 3);
-  private sky!: SkyDef;
+  private pond!: Pond;
+  private air!: Air;
   private mask!: THREE.CanvasTexture;
   private maskCtx!: CanvasRenderingContext2D;
-  private pos = new THREE.Vector3();
-  private yaw = Math.PI;
-  private pitch = 0;
+  private wear = new Uint8Array(WEAR * WEAR);
+  private wearCv = document.createElement('canvas');
+  private wearDirty = false;
+  private solid: [number, number, number][] = [];
   private moveX = 0;
   private moveY = 0;
   private keys = new Set<string>();
@@ -70,33 +78,37 @@ export class World {
   private saveIn = 6;
   private captionIn = 0;
   private lastCaption: TreeSave | null = null;
+  private lastStage = 0;
   private resScale = 1;
+  private slow = 0;
   private frameAcc = 0;
   private frames = 0;
+  private fade = 1;
   private v = new THREE.Vector3();
   private fwd = new THREE.Vector3();
   private pulse: THREE.Mesh;
   private pulseT = 9;
-  private hour: number;
-  /** False while the title card is up: the camera drifts and nothing grows. */
-  active = false;
-  persist = true;
+  private tour: { list: TreeSave[]; i: number; wait: number } | null = null;
+  private fixedRes = qs.has('fixedres');
+  private yawV = 0;
+  private tick = false;
 
   constructor(canvas: HTMLCanvasElement, save: Save, audio: AudioEngine, ev: WorldEvents) {
     this.canvas = canvas;
     this.save = save;
     this.audio = audio;
     this.ev = ev;
-    const qs = new URLSearchParams(location.search);
-    const now = new Date();
-    this.hour = qs.has('hour') ? parseFloat(qs.get('hour')!) : now.getHours() + now.getMinutes() / 60;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const q = qs.get('quality') as Tier | null;
+    this.tier = q && TIERS[q] ? q : save.settings.quality === 'auto' ? autoTier() : save.settings.quality;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    // The scene is drawn into a linear HDR buffer; tone mapping and sRGB happen in post.ts.
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.life = new Wildlife();
     this.pos.set(save.px, 0, save.pz);
     this.yaw = save.yaw;
+    this.camera.layers.enable(1);
     this.pulse = new THREE.Mesh(
       new THREE.RingGeometry(0.55, 0.62, 48).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xfff1c9, transparent: true, opacity: 0, depthWrite: false, fog: false }),
@@ -104,167 +116,182 @@ export class World {
     this.pulse.visible = false;
     this.scene.add(this.pulse);
   }
+  private get spec() {
+    return TIERS[this.tier];
+  }
 
   // ----------------------------------------------------------------- load
   async load(progress: (p: number, label: string) => void) {
     const tl = new THREE.TextureLoader();
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.sky = skyFor(this.hour);
+    const S = this.spec;
+    this.post = new Post(this.renderer, S.samples);
+    this.post.glow = S.glow;
+    this.env = new Environment(this.save.settings, this.tier === 'low');
+    this.forest = new Forest(S);
 
-    progress(0.05, 'Opening the sky');
-    const [hdr, bg] = await Promise.all([
-      new HDRLoader().loadAsync(`${ASSETS}sky/${this.sky.file}.hdr`),
-      tl.loadAsync(`${ASSETS}sky/${this.sky.file}.jpg`),
-    ]);
-    this.applySky(hdr, bg);
+    progress(0.04, 'Opening the sky');
+    await this.env.load();
+    this.scene.add(this.env.dome, this.env.sun, this.env.sun.target, this.env.hemi);
+    this.env.sun.shadow.mapSize.set(S.shadow, S.shadow);
+    this.env.sun.shadow.bias = -0.0005;
+    this.env.sun.shadow.normalBias = 0.05;
+    this.setShadowExtent();
 
-    progress(0.2, 'Laying the ground');
+    progress(0.14, 'Laying the ground');
     const tex = async (name: string, srgb: boolean) => {
       const t = await tl.loadAsync(`${ASSETS}ground/${name}.webp`);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = Math.min(8, aniso);
+      t.anisotropy = Math.min(this.tier === 'high' ? 8 : 4, aniso);
       if (srgb) t.colorSpace = THREE.SRGBColorSpace;
       return t;
     };
-    const [gd, gn, ga, ld] = await Promise.all([
-      tex('forrest_ground_01_diffuse', true),
-      tex('forrest_ground_01_nor_gl', false),
-      tex('forrest_ground_01_arm', false),
-      tex('leaves_forest_ground_diffuse', true),
-    ]);
+    const height = heightTexture();
+    const [gd, gn, lit, litA, path] = await Promise.all([tex('meadow', true), tex('meadow_n', false), tex('litter', true), tex('litter_autumn', true), tex('path', true)]);
     const cv = document.createElement('canvas');
-    cv.width = cv.height = 256;
+    cv.width = cv.height = 512;
     this.maskCtx = cv.getContext('2d')!;
+    this.wearCv.width = this.wearCv.height = WEAR;
+    this.unpackWear();
     this.mask = new THREE.CanvasTexture(cv);
-    const ground = new THREE.MeshStandardMaterial({ map: gd, normalMap: gn, roughnessMap: ga, roughness: 1, metalness: 0 });
-    for (const t of [gd, gn, ga]) t.repeat.set(WORLD / 3.5, WORLD / 3.5);
-    ground.onBeforeCompile = (s) => {
-      s.uniforms.uLitter = { value: ld };
-      s.uniforms.uMask = { value: this.mask };
-      s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vWuv;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWuv = position.xz / ${WORLD.toFixed(1)} + .5;`);
-      s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vWuv;\nuniform sampler2D uLitter, uMask;')
-        .replace(
-          '#include <map_fragment>',
-          `// Two scales of each photo-texture hide the repeat; leaf litter takes over under trees.
-           vec4 g1 = texture2D(map, vMapUv);
-           vec4 g2 = texture2D(map, vMapUv * .19 + .37);
-           float macro = dot(g2.rgb, vec3(.33));
-           vec4 grassC = vec4(g1.rgb * (.55 + macro * 1.6), 1.);
-           vec4 l1 = texture2D(uLitter, vMapUv * 1.25);
-           vec4 l2 = texture2D(uLitter, vMapUv * .27 + .11);
-           vec4 litterC = mix(l1, l2, .4);
-           float m = texture2D(uMask, vWuv).r;
-           m = smoothstep(.2, .7, m + (g1.g - .25) * .9 * m);
-           diffuseColor *= mix(grassC, litterC * vec4(.8, .78, .7, 1.), m * .8);`,
-        );
-    };
+    this.mask.flipY = false;
+    this.mask.generateMipmaps = false;
+    this.mask.minFilter = THREE.LinearFilter;
+    for (const t of [gd, gn]) t.repeat.set(WORLD / 3.4, WORLD / 3.4);
+    const ground = natural(new THREE.MeshLambertMaterial({ map: gd, normalMap: gn, normalScale: new THREE.Vector2(1.2, 1.2) }), {
+      key: 'ground', snow: 1, uniforms: { uLitter: { value: lit }, uLitterA: { value: litA }, uPathT: { value: path }, uMask: { value: this.mask }, uHeight: { value: height } },
+      fragmentHead: 'uniform sampler2D uLitter, uLitterA, uPathT, uMask, uHeight; float gGloss;',
+      color: `
+        vec2 w = vWP.xz;
+        vec4 mk = texture2D(uMask, w / ${WORLD.toFixed(1)} + .5);
+        float sd = texture2D(uHeight, w / ${WORLD.toFixed(1)} + .5).g;
+        // Two scales of each photograph hide the repeat.
+        vec3 g2 = texture2D(map, vMapUv * .173 + .37).rgb;
+        float macro = nNoise(w * .06) * .6 + nNoise(w * .21 + 9.) * .4;
+        vec3 grassC = diffuseColor.rgb * (.42 + dot(g2, vec3(.75))) * mix(vec3(.3, .47, .2), vec3(.46, .56, .27), macro);
+        grassC = mix(grassC, grassC * vec3(1.25, .95, .7), uAutumn * .6 + uWinter * .5);
+        vec3 l1 = texture2D(uLitter, w * .42).rgb * (.7 + 1.1 * texture2D(uLitter, w * .071).g * 4.);
+        vec3 l2 = texture2D(uLitterA, w * .36).rgb * .8;
+        vec3 litterC = mix(l1, l2, clamp(uAutumn * 1.1 + uWinter * .3, 0., 1.));
+        vec3 pathC = mix(texture2D(uPathT, w * .33).rgb, texture2D(uPathT, w * .09).rgb, .35) * vec3(1.05, .95, .82);
+        float fine = dot(diffuseColor.rgb, vec3(1.2));
+        float m = smoothstep(.22, .72, mk.r + (fine - .28) * .7 + (nNoise(w * 1.7) - .5) * .35);
+        float p = smoothstep(.25, .75, mk.g + (nNoise(w * 2.3) - .5) * .5 * step(.02, mk.g));
+        p = max(p, smoothstep(1.7, .25, sd + (nNoise(w * 1.1) - .5) * 1.4));
+        diffuseColor.rgb = mix(mix(grassC, litterC, m), pathC, p);
+        // Mud at the waterline, dark bed below it.
+        diffuseColor.rgb *= mix(1., .45, smoothstep(.55, -.1, sd)) * mix(1., .4, smoothstep(0., -5., sd));
+        gGloss = uWet * (.35 + .65 * p) + smoothstep(.5, 0., sd) * .4;`,
+      light: `{ vec3 V = normalize(cameraPosition - vWP); vec3 N = normalize(vWN); float fr = pow(1. - max(dot(N, V), 0.), 4.);
+        float pud = smoothstep(.52, .7, nNoise(vWP.xz * .55)) * gGloss;
+        outgoingLight += (uFogColor * fr * .55 + uSunColor * pow(max(dot(reflect(-V, N), uSunDir), 0.), 60.) * .5) * (gGloss * .4 + pud) * (1. - uSnow); }`,
+    });
     const terrain = new THREE.Mesh(terrainGeometry(), ground);
     terrain.receiveShadow = true;
     this.scene.add(terrain);
+    this.pond = new Pond(S.mirror, height);
+    this.air = new Air(S.air);
+    this.scene.add(this.pond.mesh, this.air.group);
 
-    await this.forest.load(heightTexture(), aniso, (p) => progress(0.25 + p * 0.65, 'Growing the forest'));
+    await this.forest.load(height, this.mask, aniso, (p) => progress(0.2 + p * 0.6, 'Growing the forest'));
+    this.forest.setSeason(this.env.weights());
     this.scene.add(this.forest.group, this.life.group);
-
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.05;
-    const sc = this.sun.shadow.camera;
-    sc.left = sc.bottom = -30;
-    sc.right = sc.top = 30;
-    sc.near = 1;
-    sc.far = 220;
-    sc.updateProjectionMatrix();
-    this.scene.add(this.sun, this.sun.target);
-
+    this.freeStart();
+    progress(0.84, 'Bringing the trees close');
+    await this.forest.preload(this.save.trees, this.pos);
+    this.life.animals.onFlutter = () => this.audio.flutter();
     this.refresh();
+
     this.bindInput();
     window.addEventListener('resize', this.resize);
-    document.addEventListener('visibilitychange', () => document.hidden && this.persist && this.store());
+    document.addEventListener('visibilitychange', () => {
+      this.audio.suspend(document.hidden);
+      if (document.hidden && this.persist) this.store();
+    });
     window.addEventListener('pagehide', () => this.persist && this.store());
     this.resize();
-    progress(0.95, 'Almost there');
+    progress(0.94, 'Almost there');
+    this.env.update(0.001);
     this.place(0);
     try {
       await this.renderer.compileAsync(this.scene, this.camera);
     } catch {
       /* compile lazily */
     }
+    this.forest.instant = false;
     progress(1, 'Ready');
     this.last = performance.now();
     requestAnimationFrame(this.frame);
   }
 
-  /** Derive sun direction, fog and ambient colour from the photographed sky itself. */
-  private applySky(hdr: THREE.DataTexture, bg: THREE.Texture) {
-    const sky = this.sky;
-    hdr.mapping = THREE.EquirectangularReflectionMapping;
-    bg.mapping = THREE.EquirectangularReflectionMapping;
-    bg.colorSpace = THREE.SRGBColorSpace;
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pm.fromEquirectangular(hdr).texture;
-    pm.dispose();
-    this.scene.background = bg;
-    this.scene.backgroundIntensity = sky.bg;
-    this.scene.environmentIntensity = 0.24;
-    this.renderer.toneMappingExposure = sky.exposure;
-
-    const img = hdr.image as unknown as { data: Uint16Array | Float32Array; width: number; height: number };
-    const { data, width: w, height: h } = img;
-    const half = data instanceof Uint16Array;
-    const px = (k: number) => (half ? THREE.DataUtils.fromHalfFloat(data[k]) : data[k]);
-    let best = -1, bi = 0, bj = 0;
-    const up = [0, 0, 0], horizon = [0, 0, 0], down = [0, 0, 0];
-    let nu = 0, nh = 0, nd = 0;
-    for (let j = 0; j < h; j += 2) {
-      const el = (0.5 - (j + 0.5) / h) * Math.PI;
-      for (let i = 0; i < w; i += 2) {
-        const k = (j * w + i) * 4;
-        const r = px(k), g = px(k + 1), b = px(k + 2);
-        const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
-        if (lum > best) {
-          best = lum;
-          bi = i;
-          bj = j;
-        }
-        const c = [Math.min(r, 3), Math.min(g, 3), Math.min(b, 3)];
-        const into = el > 0.2 ? up : el > 0 ? horizon : down;
-        into[0] += c[0];
-        into[1] += c[1];
-        into[2] += c[2];
-        if (el > 0.2) nu++;
-        else if (el > 0) nh++;
-        else nd++;
+  private setShadowExtent() {
+    const c = this.env.sun.shadow.camera, e = this.spec.extent;
+    Object.assign(c, { left: -e, right: e, top: e, bottom: -e, near: 1, far: 190 });
+    c.updateProjectionMatrix();
+  }
+  /** Never start inside a trunk or a rock. */
+  private freeStart() {
+    this.solid = this.forest.obstacles(this.save.trees);
+    for (const [x, z, r] of this.solid) {
+      const dx = this.pos.x - x, dz = this.pos.z - z, d = Math.hypot(dx, dz);
+      if (d < r + 0.8) {
+        this.pos.x = x + (dx / (d || 1)) * (r + 1.2);
+        this.pos.z = z + (dz / (d || 1)) * (r + 1.2);
       }
     }
-    const el = (0.5 - (bj + 0.5) / h) * Math.PI;
-    const az = ((bi + 0.5) / w - 0.5) * Math.PI * 2;
-    const dir = LIGHT.uSunDir.value.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
-    // Keep shadows a sensible length even at dawn and dusk.
-    if (dir.y < 0.28) {
-      dir.y = 0.28;
-      dir.normalize();
-    }
-    LIGHT.uSky.value.setRGB(up[0] / nu, up[1] / nu, up[2] / nu).multiplyScalar(0.3);
-    LIGHT.uGround.value.setRGB(down[0] / nd, down[1] / nd, down[2] / nd).multiplyScalar(0.16).add(new THREE.Color(0.02, 0.025, 0.012));
-    const fog = LIGHT.uFogColor.value.setRGB(horizon[0] / nh, horizon[1] / nh, horizon[2] / nh);
-    const peak = Math.max(fog.r, fog.g, fog.b);
-    if (peak > 0.9) fog.multiplyScalar(0.9 / peak);
-    LIGHT.uFogDensity.value = sky.fog;
-    this.scene.fog = new THREE.FogExp2(fog.getHex(), sky.fog);
-    (this.scene.fog as THREE.FogExp2).color.copy(fog);
+  }
 
-    // Sun colour: warm when the horizon is warm, cool under the moon.
-    const warm = new THREE.Color().copy(fog).lerp(new THREE.Color(1, 0.96, 0.9), sky.night ? 0 : 0.55);
-    const wp = Math.max(warm.r, warm.g, warm.b) || 1;
-    warm.multiplyScalar(1 / wp);
-    if (sky.night) warm.setRGB(0.62, 0.74, 1);
-    this.sun.color.copy(warm);
-    this.sun.intensity = sky.sun;
-    LIGHT.uSunColor.value.copy(warm).multiplyScalar(sky.sun / Math.PI);
+  applySettings() {
+    const s = this.save.settings;
+    this.env.setSettings(s);
+    this.forest.setSeason(this.env.weights());
+    const t = s.quality === 'auto' ? autoTier() : s.quality;
+    if (t !== this.tier) this.setTier(t);
+    this.audio.setVolumes(this.save.sound ? 0.85 : 0, s.music ? 0.6 : 0);
+    this.refresh();
+    this.store();
+  }
+  private setTier(t: Tier) {
+    this.tier = t;
+    this.post.glow = this.spec.glow;
+    this.forest.setDetail(this.spec);
+    this.setShadowExtent();
+    this.resScale = 1;
+    this.resize();
+  }
+
+  // ------------------------------------------------------------ trodden paths
+  private unpackWear() {
+    try {
+      const b = atob(this.save.paths);
+      if (b.length === (WEAR * WEAR) / 2) for (let i = 0; i < b.length; i++) {
+        const v = b.charCodeAt(i);
+        this.wear[i * 2] = (v >> 4) * 17;
+        this.wear[i * 2 + 1] = (v & 15) * 17;
+      }
+    } catch {
+      /* no paths yet */
+    }
+  }
+  private packWear(): string {
+    const parts: string[] = [];
+    let s = '';
+    for (let i = 0; i < this.wear.length; i += 2) {
+      s += String.fromCharCode((Math.round(this.wear[i] / 17) << 4) | Math.round(this.wear[i + 1] / 17));
+      if (s.length > 4000) {
+        parts.push(s);
+        s = '';
+      }
+    }
+    return btoa(parts.join('') + s);
+  }
+  private tread() {
+    const cx = (this.pos.x / WORLD + 0.5) * WEAR, cz = (this.pos.z / WORLD + 0.5) * WEAR;
+    for (let j = Math.floor(cz) - 1; j <= cz + 1; j++) for (let i = Math.floor(cx) - 1; i <= cx + 1; i++) {
+      const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cz);
+      if (d < 1.1 && i >= 0 && j >= 0 && i < WEAR && j < WEAR) this.wear[j * WEAR + i] = Math.min(255, this.wear[j * WEAR + i] + Math.round((1.1 - d) * 22));
+    }
+    this.wearDirty = true;
   }
 
   // ------------------------------------------------------------- gardening
@@ -272,28 +299,57 @@ export class World {
     return this.save.trees.filter((t) => t.growth >= 0.6).length;
   }
 
-  /** Paint the leaf-litter mask and rebuild instances after the forest changes. */
+  /** Paint the ground mask (red = leaf litter, green = bare earth) and refresh forest and wildlife. */
   refresh() {
-    const g = this.maskCtx;
+    const g = this.maskCtx, M = 512 / WORLD;
+    g.globalCompositeOperation = 'source-over';
     g.fillStyle = '#000';
-    g.fillRect(0, 0, 256, 256);
-    for (const t of this.save.trees) {
-      const def = MOOD_BY_ID[t.mood];
-      const r = (1.2 + def.height * 0.42) * Math.min(1, t.growth * 1.3);
-      if (r < 0.3) continue;
-      const x = (t.x / WORLD + 0.5) * 256;
-      const y = (t.z / WORLD + 0.5) * 256;
+    g.fillRect(0, 0, 512, 512);
+    g.globalCompositeOperation = 'lighter';
+    for (const t of [...this.save.trees, ...this.forest.wild]) {
+      const r = (1 + treeHeight(t) * 0.36) * M;
+      const x = (t.x + WORLD / 2) * M, y = (t.z + WORLD / 2) * M;
       const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      grd.addColorStop(0, 'rgba(255,255,255,0.95)');
-      grd.addColorStop(0.55, 'rgba(255,255,255,0.6)');
-      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      grd.addColorStop(0, 'rgba(255,0,0,0.85)');
+      grd.addColorStop(0.5, 'rgba(255,0,0,0.5)');
+      grd.addColorStop(1, 'rgba(255,0,0,0)');
       g.fillStyle = grd;
       g.fillRect(x - r, y - r, r * 2, r * 2);
     }
+    // Two old trails lead from the clearing to the water and up to the lookout.
+    g.lineCap = 'round';
+    const trail = (pts: [number, number][]) => {
+      for (const [w, a] of [[1.7, 0.35], [0.9, 0.55]]) {
+        g.strokeStyle = `rgba(0,255,0,${a})`;
+        g.lineWidth = w * M;
+        g.beginPath();
+        pts.forEach(([x, z], i) => (i ? g.quadraticCurveTo((pts[i - 1][0] + WORLD / 2) * M, (pts[i - 1][1] + WORLD / 2) * M, ((x + pts[i - 1][0]) / 2 + WORLD / 2) * M, ((z + pts[i - 1][1]) / 2 + WORLD / 2) * M) : g.moveTo((x + WORLD / 2) * M, (z + WORLD / 2) * M)));
+        g.stroke();
+      }
+    };
+    trail([[3, 12], [1, 4], [-3, -5], [-8, -11], [-10, -19], [-15, -22], [POND.x + 12, POND.z + 9], [POND.x + 10, POND.z + 7]]);
+    trail([[-1, 0], [7, -4], [15, -9], [21, -18], [27, -22], [33, -31], [HILL.x, HILL.z], [HILL.x + 1, HILL.z - 1]]);
+    const c = this.wearCv.getContext('2d')!, im = c.createImageData(WEAR, WEAR);
+    for (let i = 0; i < this.wear.length; i++) {
+      im.data[i * 4 + 1] = 255;
+      im.data[i * 4 + 3] = this.wear[i];
+    }
+    c.putImageData(im, 0, 0);
+    g.drawImage(this.wearCv, 0, 0, 512, 512);
     this.mask.needsUpdate = true;
-    this.forest.sync(this.save.trees);
-    this.life.setForest(this.save.trees, this.forest, this.sky.night > 0.5);
+
+    this.solid = this.forest.obstacles(this.save.trees);
+    this.forest.sync(this.save.trees, this.pos);
+    const n = this.save.trees.length || 1;
+    this.env.sorrow = this.save.trees.filter((t) => t.mood === 'sorrow').length / Math.max(6, n);
+    this.life.dusk = this.env.hour > 16.5 || this.env.hour < 8.5;
+    this.life.setForest(this.save.trees, this.forest, this.env.day < 0.5);
     this.audio.setAwakened([...new Set(this.save.trees.filter((t) => t.growth >= 0.6).map((t) => t.mood))]);
+  }
+
+  /** True until the first tree of the day is planted. */
+  get freshDay() {
+    return !this.save.log.some(([t]) => sameDay(t, Date.now()));
   }
 
   /** Plant a tree a few paces ahead of where the walker is looking. */
@@ -302,17 +358,21 @@ export class World {
       this.ev.toast('Your grove is full. Let a tree go to make room.');
       return false;
     }
+    const wide = MOOD_BY_ID[mood].conifer ? 2.8 : 3.6;
     // Try straight ahead first, then fan out for a free spot.
-    for (const [da, dist] of [[0, 4], [0.5, 4.5], [-0.5, 4.5], [1, 5], [-1, 5], [0, 7], [1.6, 5], [-1.6, 5]]) {
+    for (const [da, dist] of [[0, 5], [0.45, 5.5], [-0.45, 5.5], [0, 8], [0.9, 6], [-0.9, 6], [0.5, 9], [-0.5, 9], [1.6, 6], [-1.6, 6]]) {
       const a = this.yaw + da;
       const x = this.pos.x - Math.sin(a) * dist;
       const z = this.pos.z - Math.cos(a) * dist;
-      if (Math.hypot(x, z) > GARDEN_RADIUS) continue;
-      if (this.save.trees.some((t) => Math.hypot(t.x - x, t.z - z) < 2.6)) continue;
-      const tree: TreeSave = { id: this.save.nextId++, mood, note: note.trim().slice(0, 120), planted: Date.now(), x, z, rot: Math.random() * 6.28, growth: 0 };
+      if (Math.hypot(x, z) > GARDEN_RADIUS || shore(x, z) < 1.6) continue;
+      if ([...this.save.trees, ...this.forest.wild].some((t) => Math.hypot(t.x - x, t.z - z) < wide)) continue;
+      const first = this.freshDay;
+      const tree: TreeSave = { id: this.save.nextId++, mood, note: note.trim().slice(0, 120), planted: Date.now(), x, z, rot: Math.random() * 6.28, growth: first ? 0.12 : 0 };
       this.save.trees.push(tree);
+      this.save.log.push([tree.planted, mood]);
+      if (this.save.log.length > 4000) this.save.log.shift();
       this.refresh();
-      this.pulse.position.set(x, heightAt(x, z) + 0.05, z);
+      this.pulse.position.set(x, heightAt(x, z) + 0.06, z);
       this.pulseT = 0;
       this.audio.plantFeeling();
       navigator.vibrate?.(14);
@@ -336,11 +396,76 @@ export class World {
     this.save.px = this.pos.x;
     this.save.pz = this.pos.z;
     this.save.yaw = this.yaw;
+    if (this.wearDirty) {
+      this.save.paths = this.packWear();
+      this.wearDirty = false;
+    }
     writeSave(this.save);
+  }
+
+  // ------------------------------------------------------------ memory walk
+  startTour() {
+    const list = [...this.save.trees].sort((a, b) => a.planted - b.planted);
+    if (!list.length) return;
+    // A long history is sampled evenly, always ending with the newest tree.
+    const n = Math.min(12, list.length);
+    this.tour = { list: Array.from({ length: n }, (_, i) => list[n === 1 ? 0 : Math.round((i * (list.length - 1)) / (n - 1))]), i: 0, wait: 0 };
+    this.ev.tour({ i: 0, n, tree: this.tour.list[0] });
+  }
+  stopTour() {
+    if (!this.tour) return;
+    this.tour = null;
+    this.ev.tour(null);
+  }
+  private guide(dt: number): { x: number; z: number } | null {
+    const T = this.tour;
+    if (!T) return null;
+    const t = T.list[T.i];
+    const dx = t.x - this.pos.x, dz = t.z - this.pos.z, d = Math.hypot(dx, dz);
+    const h = treeHeight(t);
+    const stop = 3 + h * 0.5;
+    const turn = (yaw: number, pitch: number, rate: number) => {
+      const a = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));
+      this.yawV += (Math.max(-0.7, Math.min(0.7, a * 1.1)) - this.yawV) * Math.min(1, dt * 2.5);
+      this.yaw += this.yawV * dt * rate;
+      this.pitch += (pitch - this.pitch) * Math.min(1, dt * 0.9);
+    };
+    if (d > stop + 0.3 && T.wait === 0) {
+      let vx = dx / d, vz = dz / d;
+      for (const [x, z, r] of this.solid) {
+        const ex = this.pos.x - x, ez = this.pos.z - z, q = Math.hypot(ex, ez), m = r + 1.6;
+        if (q < m && q > 0.01 && Math.hypot(x - t.x, z - t.z) > 0.1) {
+          vx += (ex / q) * (1 - q / m) * 2.2 + (ez / q) * (1 - q / m) * 0.8;
+          vz += (ez / q) * (1 - q / m) * 2.2 - (ex / q) * (1 - q / m) * 0.8;
+        }
+      }
+      const s = shore(this.pos.x, this.pos.z);
+      if (s < 2.5) {
+        // Follow the bank round instead of walking into the water.
+        const rx = this.pos.x - POND.x, rz = this.pos.z - POND.z, l = Math.hypot(rx, rz) || 1;
+        const side = Math.sign((rx * dz - rz * dx) || 1);
+        vx += ((rx / l) * 1.4 - (rz / l) * side) * (2.5 - s);
+        vz += ((rz / l) * 1.4 + (rx / l) * side) * (2.5 - s);
+      }
+      const l = Math.hypot(vx, vz) || 1;
+      turn(Math.atan2(-vx, -vz), 0.02, 1);
+      const sp = Math.min(2.1, 0.6 + (d - stop) * 0.6);
+      return { x: (vx / l) * sp, z: (vz / l) * sp };
+    }
+    T.wait += dt;
+    turn(Math.atan2(-dx, -dz), Math.min(0.45, Math.atan2(h * 0.55 - 1.6, d)), 1);
+    if (T.wait > 6.5) {
+      T.i++;
+      T.wait = 0;
+      if (T.i >= T.list.length) this.stopTour();
+      else this.ev.tour({ i: T.i, n: T.list.length, tree: T.list[T.i] });
+    }
+    return { x: 0, z: 0 };
   }
 
   // ---------------------------------------------------------------- input
   setMove(x: number, y: number) {
+    if (this.tour && Math.hypot(x, y) > 0.2) this.stopTour();
     this.moveX = x;
     this.moveY = y;
   }
@@ -348,84 +473,136 @@ export class World {
   private bindInput() {
     const el = this.canvas;
     const pts = new Map<number, [number, number]>();
+    let pinch = 0;
     el.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, [e.clientX, e.clientY]);
+      pinch = 0;
     });
     el.addEventListener('pointermove', (e) => {
       const p = pts.get(e.pointerId);
       if (!p) return;
-      this.yaw -= (e.clientX - p[0]) * 0.0042;
-      this.pitch = Math.min(0.75, Math.max(-0.9, this.pitch - (e.clientY - p[1]) * 0.0034));
+      const dx = e.clientX - p[0], dy = e.clientY - p[1];
       p[0] = e.clientX;
       p[1] = e.clientY;
+      if (pts.size === 2 && this.photo) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) this.setZoom(this.zoom * (d / pinch));
+        pinch = d;
+        return;
+      }
+      if (this.tour && Math.abs(dx) + Math.abs(dy) > 6) this.stopTour();
+      this.yaw -= (dx * 0.0042) / this.zoom;
+      this.pitch = Math.min(1.25, Math.max(-1.1, this.pitch - (dy * 0.0034) / this.zoom));
     });
-    const up = (e: PointerEvent) => pts.delete(e.pointerId);
+    const up = (e: PointerEvent) => {
+      pts.delete(e.pointerId);
+      pinch = 0;
+    };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('keydown', (e) => (e.target as HTMLElement).tagName !== 'INPUT' && this.keys.add(e.code));
+    el.addEventListener('wheel', (e) => this.photo && this.setZoom(this.zoom * (e.deltaY < 0 ? 1.08 : 0.93)), { passive: true });
+    window.addEventListener('keydown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      this.keys.add(e.code);
+      if (/^(Key[WASD]|Arrow)/.test(e.code)) this.stopTour();
+    });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+  setZoom(z: number) {
+    this.zoom = Math.min(4, Math.max(0.75, z));
+    this.setFov();
+  }
+  private setFov() {
+    // Portrait screens get a taller field of view so the forest does not feel like a keyhole.
+    const base = this.camera.aspect < 1 ? 72 : 58;
+    this.camera.fov = (2 * Math.atan(Math.tan((base * Math.PI) / 360) / this.zoom) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+    const px = (this.renderer.domElement.height * 0.5) / Math.tan((this.camera.fov * Math.PI) / 360);
+    this.life.setPixelScale(px);
+    this.air.px.value = px;
+  }
+  private resize = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    const pr = Math.min(window.devicePixelRatio || 1, this.spec.dpr) * this.resScale;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h, false);
+    this.post.setSize(Math.round(w * pr), Math.round(h * pr));
+    this.camera.aspect = w / h;
+    this.setFov();
+  };
+
+  /** Draw calls and triangles of one frame, for tuning. */
+  cost() {
+    const i = this.renderer.info;
+    i.autoReset = false;
+    i.reset();
+    this.draw();
+    const r = { calls: i.render.calls, triangles: i.render.triangles, textures: i.memory.textures, geometries: i.memory.geometries };
+    i.autoReset = true;
+    return r;
   }
 
-  private resize = () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.resScale);
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    // Portrait screens get a taller field of view so the forest does not feel like a keyhole.
-    this.camera.fov = w < h ? 74 : 60;
-    this.camera.updateProjectionMatrix();
-    this.life.setPixelScale((h * this.renderer.getPixelRatio() * 0.5) / Math.tan((this.camera.fov * Math.PI) / 360));
-  };
+  /** Draw one clean frame and hand it back as a picture. */
+  capture(): Promise<Blob | null> {
+    this.draw();
+    return new Promise((res) => this.canvas.toBlob(res, 'image/jpeg', 0.93));
+  }
 
   // ----------------------------------------------------------------- loop
   private place(dt: number) {
     const cam = this.camera;
-    if (!this.active) {
-      // Title: a slow turn on the spot.
-      this.yaw += dt * 0.05;
-    }
+    if (!this.active) this.yaw += dt * 0.035;
     const gy = heightAt(this.pos.x, this.pos.z);
-    this.pos.y = gy;
-    cam.position.set(this.pos.x, gy + 1.62 + Math.sin(this.bob) * 0.028, this.pos.z);
-    cam.rotation.set(this.pitch, this.yaw, Math.cos(this.bob * 0.5) * 0.004, 'YXZ');
+    this.pos.y += (gy - this.pos.y) * (dt === 0 ? 1 : Math.min(1, dt * 14));
+    const breathe = Math.sin(this.time * 0.9) * 0.006;
+    cam.position.set(this.pos.x, this.pos.y + 1.62 + breathe + Math.sin(this.bob * 2) * 0.022, this.pos.z);
+    cam.rotation.set(this.pitch, this.yaw, Math.cos(this.bob) * 0.0035, 'YXZ');
     cam.updateMatrixWorld();
   }
 
   private walk(dt: number) {
-    let x = this.moveX;
-    let y = this.moveY;
+    let x = this.moveX, y = this.moveY;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
     const mag = Math.min(1, Math.hypot(x, y));
     // An unhurried stroll; pushing the stick to its edge breaks into a jog.
-    const speed = mag > 0.92 ? 4.2 : 2.1 * mag;
-    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const l = Math.hypot(x, y) || 1;
-    const tx = ((-s * y + c * x) / l) * speed;
-    const tz = ((-c * y - s * x) / l) * speed;
-    const k = 1 - Math.exp(-7 * dt);
+    const speed = mag > 0.96 ? 4 : 2.2 * mag;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw), l = Math.hypot(x, y) || 1;
+    let tx = ((-s * y + c * x) / l) * speed, tz = ((-c * y - s * x) / l) * speed;
+    const g = this.guide(dt);
+    if (g) {
+      tx = g.x;
+      tz = g.z;
+    }
+    const k = 1 - Math.exp(-6 * dt);
     this.vel.x += (tx - this.vel.x) * k;
     this.vel.y += (tz - this.vel.y) * k;
-    let nx = this.pos.x + this.vel.x * dt;
-    let nz = this.pos.z + this.vel.y * dt;
-    for (const t of this.save.trees) {
-      const r = 0.25 + 0.3 * Math.min(1, t.growth);
-      const dx = nx - t.x, dz = nz - t.z;
+    let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.y * dt;
+    for (const [ox, oz, r] of this.solid) {
+      const dx = nx - ox, dz = nz - oz, m = r + 0.28;
+      if (Math.abs(dx) > m || Math.abs(dz) > m) continue;
       const d = Math.hypot(dx, dz);
-      if (d < r && d > 1e-4) {
-        nx = t.x + (dx / d) * r;
-        nz = t.z + (dz / d) * r;
+      if (d < m && d > 1e-4) {
+        nx = ox + (dx / d) * m;
+        nz = oz + (dz / d) * m;
       }
     }
-    // The mist thickens at the edge of the land and turns you gently back.
-    const R = Math.hypot(nx, nz);
-    const limit = GARDEN_RADIUS + 14;
+    // Paddle at the edge, no deeper.
+    const sh = shore(nx, nz);
+    if (sh < -0.5) {
+      const ex = nx - POND.x, ez = nz - POND.z, d = Math.hypot(ex, ez) || 1;
+      nx += (ex / d) * (-0.5 - sh);
+      nz += (ez / d) * (-0.5 - sh);
+    }
+    // The haze thickens at the edge of the land and turns you gently back.
+    const R = Math.hypot(nx, nz), limit = GARDEN_RADIUS + 12;
     if (R > limit) {
       nx *= limit / R;
       nz *= limit / R;
@@ -433,16 +610,33 @@ export class World {
     this.pos.x = nx;
     this.pos.z = nz;
     const v = this.vel.length();
-    if (v > 0.3) {
-      this.bob += dt * v * 3.4;
+    if (v > 0.25) {
+      this.bob += dt * v * 1.75;
       const before = Math.floor(this.stepPhase);
-      this.stepPhase += dt * v * 0.72;
-      if (Math.floor(this.stepPhase) !== before) this.audio.footstep('grass', v > 3);
+      this.stepPhase += dt * v * 0.68;
+      if (Math.floor(this.stepPhase) !== before) {
+        this.audio.footstep(sh < 0.25 ? 'water' : U.uSnow.value > 0.6 ? 'snow' : sh < 1.4 ? 'sand' : this.solid.some((o) => Math.hypot(o[0] - nx, o[1] - nz) < 3) ? 'leaves' : 'grass', v > 3);
+        if (sh > 1) this.tread();
+      }
       if (this.save.tutorial < 1 && this.stepPhase > 6) {
         this.save.tutorial = 1;
         this.ev.change();
       }
     }
+  }
+
+  private draw() {
+    const e = this.env, sun = this.post.sun;
+    this.v.copy(U.uSunDir.value).multiplyScalar(300).add(this.camera.position).project(this.camera);
+    sun.set(this.v.x * 0.5 + 0.5, this.v.y * 0.5 + 0.5, 0);
+    if (this.v.z < 1) sun.z = Math.max(0, 1.5 - Math.max(Math.abs(this.v.x), Math.abs(this.v.y))) * (1 - e.cloud) * (e.day > 0.5 ? 1 : 0.35);
+    const G = this.post.grade;
+    G.uExposure.value = e.exposure;
+    G.uFade.value = this.fade;
+    G.uTime.value = this.time;
+    G.uSat.value = 1.1 - e.cloud * 0.1 - U.uWinter.value * 0.08;
+    G.uWarm.value = e.day * Math.max(0, 0.45 - U.uSunDir.value.y) * (1 - e.cloud);
+    this.post.render(this.scene, this.camera, U.uSunColor.value);
   }
 
   private frame = (now: number) => {
@@ -451,24 +645,34 @@ export class World {
     const dt = Math.min(0.05, raw);
     this.last = now;
     this.time += dt;
-    LIGHT.uTime.value = this.time;
+    U.uTime.value = this.time;
+    this.fade += (0 - this.fade) * Math.min(1, dt * 1.6);
 
-    // Hold a steady frame rate on slower phones by trading resolution.
-    this.frameAcc += raw;
+    // Hold a steady frame rate on slower phones: trade resolution first, then detail.
+    if (raw < 0.5) this.frameAcc += raw;
     if (++this.frames >= 45) {
       const avg = this.frameAcc / this.frames;
       const prev = this.resScale;
-      if (avg > 1 / 38) this.resScale = Math.max(0.55, this.resScale - 0.1);
+      if (avg > 1 / 40) this.resScale = Math.max(0.6, this.resScale - 0.1);
       else if (avg < 1 / 56) this.resScale = Math.min(1, this.resScale + 0.05);
-      if (prev !== this.resScale && !new URLSearchParams(location.search).has('fixedres')) this.resize();
+      if (!this.fixedRes) {
+        if (prev !== this.resScale) this.resize();
+        this.slow = avg > 1 / 32 && this.resScale <= 0.61 ? this.slow + 1 : 0;
+        if (this.slow >= 3 && this.save.settings.quality === 'auto' && this.tier !== 'low') {
+          this.slow = 0;
+          this.setTier(this.tier === 'high' ? 'medium' : 'low');
+        }
+      }
       this.frameAcc = this.frames = 0;
     }
 
-    if (this.active) {
+    this.env.update(dt, this.photo);
+    if (this.active && !this.photo) {
       this.walk(dt);
-      let changed = false;
+      let changed = false, growing = false;
       for (const t of this.save.trees) {
         if (t.growth >= 1) continue;
+        growing = true;
         const before = t.growth;
         t.growth = Math.min(1, t.growth + dt / GROW_SECONDS);
         if (before < 0.6 && t.growth >= 0.6) {
@@ -478,32 +682,24 @@ export class World {
       }
       this.syncIn -= dt;
       if (changed || this.syncIn <= 0) {
-        this.syncIn = 1.5;
-        if (this.save.trees.some((t) => t.growth < 1) || changed) this.refresh();
+        this.syncIn = growing || this.wearDirty ? 2 : 8;
+        this.refresh();
         if (changed) this.ev.change();
       }
     }
     this.place(dt);
-
-    // Shadows follow the walker in texel-sized steps so they never swim.
-    const texel = 60 / this.sun.shadow.mapSize.x;
-    this.sun.target.position.set(Math.round(this.pos.x / texel) * texel, this.pos.y, Math.round(this.pos.z / texel) * texel);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(LIGHT.uSunDir.value, 110);
-    this.sun.target.updateMatrixWorld();
-
-    this.forest.setFocus(this.pos);
-    const arrivals = this.life.update(dt, this.time, this.camera, this.pos);
-    for (const a of arrivals) this.ev.met(a);
+    this.env.placeSun(this.pos, this.spec.extent);
+    this.forest.setFocus(this.pos, this.save.trees, dt);
+    for (const a of this.life.update(this.photo ? 0 : dt, this.time, this.pos, this.vel.length(), this.solid)) this.ev.met(a);
+    this.pond.setRain(this.env.rain);
+    const w = this.env.weights();
+    const near = [...this.save.trees, ...this.forest.wild].filter((t) => Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < 26);
+    this.air.update(this.env.rain, this.env.snowing, this.env.day, this.env.cloud, w, Math.min(1, near.filter((t) => !MOOD_BY_ID[t.mood].conifer).length / 4), Math.min(1, near.filter((t) => t.mood === 'love').length / 2));
 
     const grown = this.grown;
     this.audio.update(dt, {
-      day: 1 - this.sky.night,
-      vitality: grown >= 4 ? 1 : grown >= 2 ? 0.4 : 0,
-      shore: 0,
-      rain: 0,
-      speed: this.vel.length(),
-      gliding: false,
-      life: Math.min(1, grown / 6),
+      day: this.env.day, hour: this.env.hour, trees: Math.min(1, near.length / 9), birds: grown >= 4 ? 1 : grown >= 1 ? 0.5 : 0.25, crickets: grown >= 2 && U.uWinter.value < 0.5,
+      water: Math.max(0, 1 - Math.max(0, shore(this.pos.x, this.pos.z)) / 16), rain: this.env.rain, wind: U.uWind.value, winter: U.uWinter.value,
     });
 
     // Name the tree you are standing in front of.
@@ -511,21 +707,22 @@ export class World {
     if (this.captionIn <= 0 && this.active) {
       this.captionIn = 0.3;
       this.camera.getWorldDirection(this.fwd);
-      let best: TreeSave | null = null;
-      let bs = 0.9;
-      for (const t of this.save.trees) {
+      let best: TreeSave | null = null, bs = 0.88;
+      if (this.tour) best = this.tour.wait > 0 ? this.tour.list[this.tour.i] : null;
+      else for (const t of this.save.trees) {
         this.v.set(t.x - this.pos.x, 0, t.z - this.pos.z);
         const d = this.v.length();
-        if (d > 8 || d < 0.2) continue;
-        const dot = (this.v.x * this.fwd.x + this.v.z * this.fwd.z) / d;
-        const score = dot - d * 0.006;
+        if (d > 7.5 || d < 0.2) continue;
+        const score = (this.v.x * this.fwd.x + this.v.z * this.fwd.z) / d - d * 0.006;
         if (score > bs) {
           bs = score;
           best = t;
         }
       }
-      if (best !== this.lastCaption) {
+      const stage = best ? Math.floor(best.growth * 5) : 0;
+      if (best !== this.lastCaption || stage !== this.lastStage) {
         this.lastCaption = best;
+        this.lastStage = stage;
         this.ev.caption(best);
       }
     }
@@ -538,11 +735,13 @@ export class World {
       (this.pulse.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.8;
     } else this.pulse.visible = false;
 
-    this.renderer.render(this.scene, this.camera);
-
+    // Phones redraw shadows on alternate frames; at a stroll nobody can tell.
+    this.renderer.shadowMap.autoUpdate = this.tier === 'high';
+    this.renderer.shadowMap.needsUpdate = (this.tick = !this.tick);
+    this.draw();
     this.saveIn -= dt;
     if (this.saveIn <= 0) {
-      this.saveIn = 6;
+      this.saveIn = 8;
       if (this.active && this.persist) this.store();
     }
   };
