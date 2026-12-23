@@ -17,6 +17,8 @@ export interface Detail {
   /** Trees nearer than this are drawn in full 3D. */
   near: number;
   maxNear: number;
+  /** Trees given their full 3D canopy when seen from above. */
+  canopy: number;
   grass: number;
   tile: number;
   /** How far out ferns and flowers are drawn. */
@@ -28,33 +30,40 @@ export interface Detail {
 const TREE_HEAD = /* glsl */ `
 attribute vec4 iPosH;   // xyz = foot, w = height (m)
 attribute vec3 iRot;    // yaw, random seed, how far the 3D version has faded in
-uniform float uTime, uWind;
+uniform float uTime, uWind, uLens;
 varying vec3 vWorld;
 varying float vFade, vSeed;
+// Looking over the forest, trees right in front of the lens melt away.
+float lens(vec3 b) { b.y = clamp(cameraPosition.y, b.y, b.y + 8.); return uLens < .5 ? 1. : smoothstep(uLens * .75, uLens, distance(cameraPosition, b)); }
 float swayAt(vec3 base, float seed, float y) {
   return (sin(uTime * .8 + seed * 20. + base.x * .1) * .010 + sin(uTime * 2.1 + seed * 7.) * .004) * uWind * y;
 }`;
 const TREE_LIGHT = /* glsl */ `
 uniform vec3 uSky, uGround, uLeaf;
 uniform vec4 uBloom;
-uniform float uTime, uWind, uSnow, uWet, uNight;
+uniform float uTime, uWind, uWet, uNight;
+uniform vec4 uFire;
 varying vec3 vWorld;
 varying float vFade, vSeed;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec3 shadeTree(vec3 al, vec3 n, float occ) {
+  // The scans were photographed from the side; seen from above, crowns face the sky.
+  n = normalize(mix(n, vec3(n.x * .5, 1., n.z * .5), .75 * uAerial));
+  occ = mix(occ, .45 + .6 * occ, .8 * uAerial);
   // Leaves (much greener than blue) follow the season; bark does not.
   float leaf = smoothstep(.18, .5, (al.g - al.b) / max(al.g, .001));
   al *= mix(vec3(1.), uLeaf * (.86 + .28 * fract(vSeed * 13.7)), leaf);
   float lum = dot(al, vec3(.3, .6, .1));
   al = mix(al, uBloom.rgb * lum * (.75 + .5 * fract(vSeed * 31.3)), uBloom.a * leaf);
   al *= 1. - .3 * uWet;
-  al = mix(al, vec3(.74, .78, .84), smoothstep(.25, .75, n.y + (occ - .5) * .6) * uSnow * .85);
   vec3 V = normalize(cameraPosition - vWorld);
   float nl = dot(n, uSunDir);
   float diff = max(nl * .7 + .3, 0.);
   float open = occ * occ;
   vec3 amb = mix(uGround, uSky, n.y * .5 + .5) * mix(.38, 1.3, occ);
   float through = pow(max(dot(-V, uSunDir), 0.), 4.) * leaf;
+  vec3 fv = uFire.xyz - vWorld;
+  amb += vec3(1., .42, .12) * uFire.w * (.35 + .65 * max(dot(n, normalize(fv)), 0.)) / (1. + dot(fv, fv) * .06);
   return al * (amb + uSunColor * diff * mix(.2, 1.3, open) + uSunColor * through * open * vec3(1.3, 1.5, .5));
 }`;
 
@@ -78,7 +87,7 @@ void main() {
   vec2 c = vec2(position.x + .5, position.y);
   vUv0 = cell(i0, c);
   vUv1 = cell(mod(i0 + 1., 8.), c);
-  vFade = 1. - iRot.z;
+  vFade = (1. - iRot.z) * lens(base);
   vSeed = iRot.y;
   vWorld = base + right * (position.x * H * uAspect + swayAt(base, iRot.y, position.y * position.y) * H) + vec3(0., position.y * H, 0.);
   vRight = right;
@@ -139,7 +148,7 @@ void main() {
   float R = aC.w * s * 1.04 * keep;
   vWorld = c + (r * q.x + u * q.y) * R + to * aC.w * s * .25;
   vU = vec2((mod(aK.x, 14.) + position.x * .5 + .5) / 14., 1. - (floor(aK.x / 14.) + .5 - position.y * .5) / 14.);
-  vFade = iRot.z;
+  vFade = iRot.z * lens(iPosH.xyz);
   vClose = smoothstep(1., 2.9, d);
   vSeed = fract(iRot.y + aK.y * .35);
   gl_Position = vFade <= 0. || keep < .5 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(vWorld, 1.);
@@ -180,7 +189,7 @@ interface Species {
 }
 interface Prop { kind: string; v: number; x: number; z: number; s: number; yaw: number; tilt: number; sink: number }
 
-const CAP = 200;
+const CAP = 320;
 const rnd = (seed: number) => {
   let a = seed >>> 0;
   return () => {
@@ -255,7 +264,10 @@ export class Forest {
   private props: Prop[] = [];
   private detail: Detail;
   /** Trees that are (or are becoming) 3D, and how far they have faded in. */
-  private solid = new Map<TreeSave, { fade: number; on: boolean; slot: number; far: number }>();
+  private solid = new Map<TreeSave, { fade: number; on: boolean; wood: boolean; slot: number; far: number }>();
+  /** Ground kept free of plants and stones: [x, z, radius]. */
+  clear: [number, number, number][] = [];
+  private aerial = false;
   private aniso = 4;
   private focus = new THREE.Vector3(1e9, 0, 0);
   private grassMat: THREE.Material | null = null;
@@ -294,11 +306,11 @@ export class Forest {
     this.grassU.uHeight.value = heightTex;
     this.grassU.uMask.value = mask;
     let done = 0;
-    const PLANTS: [string, number, number, boolean, boolean][] = [
-      // asset, capacity per piece, snow, casts shadow, green
-      ['fern_02', 130, 0.5, false, true], ['shrub_02', 40, 0.8, true, true], ['shrub_03', 60, 0.8, true, true], ['shrub_04', 50, 0.8, true, true], ['searsia_lucida', 26, 0.8, true, true],
-      ['flower_gazania', 110, 0.4, false, false], ['dandelion_01', 110, 0.4, false, false], ['celandine_01', 120, 0.4, false, false], ['periwinkle_plant', 90, 0.4, false, false],
-      ['rock_moss_set_01', 30, 1, true, false], ['rock_07', 26, 1, true, false], ['tree_stump_01', 12, 1, true, false], ['dead_tree_trunk', 10, 1, true, false],
+    const PLANTS: [string, number, boolean, boolean][] = [
+      // asset, capacity per piece, casts shadow, green
+      ['fern_02', 130, false, true], ['shrub_02', 40, true, true], ['shrub_03', 60, true, true], ['shrub_04', 50, true, true], ['searsia_lucida', 26, true, true],
+      ['flower_gazania', 110, false, false], ['dandelion_01', 110, false, false], ['celandine_01', 120, false, false], ['periwinkle_plant', 90, false, false],
+      ['rock_moss_set_01', 30, true, false], ['rock_07', 26, true, false], ['tree_stump_01', 12, true, false], ['dead_tree_trunk', 10, true, false],
     ];
     const total = MOODS.length + PLANTS.length + 1;
     const tick = () => progress(++done / total);
@@ -325,7 +337,7 @@ export class Forest {
         this.species.set(def.id, { def, info, far, posH, rot, count: 0, leafColor, bloom, keep: { value: 1 } });
         tick();
       }),
-      ...PLANTS.map(async ([asset, cap, snow, cast, green]) => {
+      ...PLANTS.map(async ([asset, cap, cast, green]) => {
         const gltf = await loader.loadAsync(`${ASSETS}models/${asset}.glb`);
         const pieces: THREE.InstancedMesh[][] = [];
         const mats = new Map<THREE.Material, THREE.Material>();
@@ -336,8 +348,9 @@ export class Forest {
             if (!mats.has(old)) {
               const soft = old.alphaTest > 0;
               const m = new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap, alphaTest: soft ? 0.42 : 0, side: soft ? THREE.DoubleSide : THREE.FrontSide, alphaToCoverage: soft });
+              if (/trunk|stump/.test(asset)) m.color.setScalar(0.62); // these two scans are far paler than their surroundings
               if (m.map) m.map.anisotropy = Math.min(4, aniso);
-              mats.set(old, natural(m, { key: `p${soft ? 1 : 0}${green ? 1 : 0}${snow}${old.normalMap ? 1 : 0}`, sway: soft ? 0.05 : 0, snow, season: green, translucent: soft ? 1 : 0 }));
+              mats.set(old, natural(m, { key: `p${soft ? 1 : 0}${green ? 1 : 0}${old.normalMap ? 1 : 0}`, sway: soft ? 0.05 : 0, season: green, translucent: soft ? 1 : 0 }));
             }
             const im = new THREE.InstancedMesh(unpack(src), mats.get(old)!, cap);
             im.count = 0;
@@ -378,8 +391,8 @@ export class Forest {
       const id = sp.def.id;
       const [albedo, normal, gltf] = await Promise.all([this.tex(`trees/${id}_near.webp`, true), this.tex(`trees/${id}_near_n.webp`, false), loader.loadAsync(`${ASSETS}trees/${id}_wood.glb`)]);
       const n = this.detail.maxNear + 4;
-      const posH = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
-      const rot = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+      const posH = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+      const rot = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 3), 3).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
       const g = new THREE.InstancedBufferGeometry();
       const p: number[] = [], c: number[] = [], k: number[] = [], ix: number[] = [];
       const r = rnd(id.length * 991 + 5);
@@ -404,9 +417,9 @@ export class Forest {
       const wood = meshes(gltf.scene).map((src) => {
         const old = src.material as THREE.MeshStandardMaterial;
         const m = natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap, normalScale: new THREE.Vector2(1.3, 1.3) }), {
-          key: 'wood', snow: 0.8,
-          vertexHead: 'attribute vec3 iRot; varying float vF;',
-          world: 'vF = iRot.z;',
+          key: 'wood',
+          vertexHead: 'attribute vec3 iRot; varying float vF; uniform float uLens;',
+          world: 'vec3 lb = iM[3].xyz; lb.y = clamp(cameraPosition.y, lb.y, lb.y + 8.); vF = iRot.z * (uLens < .5 ? 1. : smoothstep(uLens * .75, uLens, distance(cameraPosition, lb)));',
           fragmentHead: 'varying float vF;',
           color: `if (vF < 1. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) > vF) discard;
                   diffuseColor.rgb *= mix(vec3(1.), vec3(.72, .92, .55), smoothstep(.45, .9, nNoise(vWP.xz * 2. + vWP.y * 1.3)) * .7 * smoothstep(3., 0., vWP.y - .3));`,
@@ -435,18 +448,18 @@ export class Forest {
     await Promise.all([...ids].map((id) => this.loadNear(this.species.get(id)!)));
   }
 
-  setSeason(w: [number, number, number, number]) {
+  setSeason(w: [number, number, number]) {
     for (const sp of this.species.values()) {
       const l = sp.def.leaf;
       sp.leafColor.setRGB(0, 0, 0);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 3; i++) {
         sp.leafColor.r += l[i][0] * w[i];
         sp.leafColor.g += l[i][1] * w[i];
         sp.leafColor.b += l[i][2] * w[i];
       }
       // Jacarandas flower violet in spring.
       sp.bloom.value.w = sp.def.id === 'love' ? w[0] * 0.92 : 0;
-      sp.keep.value = 1 - w[3] * (1 - sp.def.winter) - w[2] * (1 - sp.def.winter) * 0.18;
+      sp.keep.value = 1 - w[2] * sp.def.sheds;
     }
   }
 
@@ -471,7 +484,7 @@ export class Forest {
     m.side = THREE.DoubleSide;
     this.grassMat = natural(m, {
       key: 'grass', season: true, translucent: 1.3, uniforms: this.grassU,
-      vertexHead: 'uniform vec3 uCenter; uniform float uTile, uSnow; uniform sampler2D uHeight, uMask; varying float vH; varying float vTone;',
+      vertexHead: 'uniform vec3 uCenter; uniform float uTile; uniform sampler2D uHeight, uMask; varying float vH; varying float vTone;',
       begin: '',
       world: `
         vec3 ip = instanceMatrix[3].xyz;
@@ -488,7 +501,7 @@ export class Forest {
         float reeds = (1. - smoothstep(1.2, 3.6, hd.g)) * step(.35, ip.y * .25 + .1);
         vec3 lp = mat3(instanceMatrix) * position;
         lp.xz *= k * (1. - .3 * reeds);
-        lp.y *= k * (.62 + .75 * patchy) * (1. + 1.7 * reeds) * (1. - .45 * uSnow * (1. - reeds));
+        lp.y *= k * (.62 + .75 * patchy) * (1. + 1.7 * reeds);
         float top = uv.y;
         float gust = sin(uTime * 1.1 + wxz.x * .35 + wxz.y * .22) + .5 * sin(uTime * 2.7 + wxz.x * 1.3 - wxz.y * .9);
         lp.xz += vec2(.8, .5) * (gust * .055 + .03) * top * uWind * k;
@@ -498,9 +511,7 @@ export class Forest {
         vTone = patchy;
         vMapUv = vec2(mod(ip.y, 2.) + uv.x, 1. - floor(ip.y * .5) + uv.y) * .5;`,
       fragmentHead: 'varying float vH; varying float vTone;',
-      color: `diffuseColor.rgb *= mix(.5, 1.25, vH) * mix(vec3(.85, 1.05, .7), vec3(1.12, 1.16, .74), vTone);
-              diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(.4)) * vec3(1.5, 1.2, .8), uWinter * .75);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.76, .8, .86), uSnow * (.35 + .55 * smoothstep(0., .6, vH)));`,
+      color: `diffuseColor.rgb *= mix(.5, 1.25, vH) * mix(vec3(.85, 1.05, .7), vec3(1.12, 1.16, .74), vTone);`,
     });
     const inner = this.grassMat.onBeforeCompile;
     this.grassMat.onBeforeCompile = (s, r) => {
@@ -531,7 +542,7 @@ export class Forest {
   }
   setDetail(d: Detail) {
     const rebuild = d.grass !== this.detail.grass || d.tile !== this.detail.tile;
-    this.detail = { ...d, maxNear: this.detail.maxNear, tex: this.detail.tex };
+    this.detail = { ...d, maxNear: Math.min(d.maxNear, this.detail.maxNear), tex: this.detail.tex };
     if (rebuild && this.grass) {
       const g = this.grass.geometry;
       this.group.remove(this.grass);
@@ -623,7 +634,11 @@ export class Forest {
   /** While true, trees appear in 3D at once instead of dissolving in (used before play starts). */
   instant = true;
   /** Call every frame; only does work when you have moved, or while a tree is changing over. */
-  setFocus(p: THREE.Vector3, trees: TreeSave[], dt: number) {
+  setFocus(p: THREE.Vector3, trees: TreeSave[], dt: number, aerial = false) {
+    if (aerial !== this.aerial) {
+      this.aerial = aerial;
+      this.focus.x = 1e9;
+    }
     let done = false;
     for (const [t, st] of this.solid) {
       const to = st.on ? 1 : 0;
@@ -632,7 +647,7 @@ export class Forest {
       const sp = this.species.get(t.mood)!;
       sp.near!.rot.setZ(st.slot, st.fade);
       sp.near!.rot.needsUpdate = true;
-      if (st.far >= 0) sp.rot.setZ(st.far, st.fade);
+      if (st.far >= 0) sp.rot.setZ(st.far, st.wood ? st.fade : 0);
       sp.rot.needsUpdate = true;
       if (st.fade === 0) {
         this.solid.delete(t);
@@ -651,10 +666,10 @@ export class Forest {
     const R = this.detail.near;
     const close = all
       .map((t) => ({ t, d: Math.hypot(t.x - p.x, t.z - p.z) }))
-      .filter((c) => c.d < R + 8)
+      .filter((c) => c.d < (this.aerial ? 100 : R + 8))
       .sort((a, b) => a.d - b.d);
     for (const st of this.solid.values()) st.on = false;
-    let budget = this.detail.maxNear;
+    let budget = this.detail.maxNear, canopy = this.aerial ? this.detail.canopy : 0;
     for (const { t, d } of close) {
       const sp = this.species.get(t.mood)!;
       if (!sp.near) {
@@ -663,15 +678,21 @@ export class Forest {
       }
       const st = this.solid.get(t);
       // A little slack stops a tree flickering between the two when you hover at the edge.
-      if (budget <= 0 || d > R + (st ? 3 : 0)) continue;
-      budget--;
-      if (st) st.on = true;
-      else this.solid.set(t, { fade: this.instant ? 1 : 0, on: true, slot: -1, far: -1 });
+      const wood = budget > 0 && d <= R + (st ? 3 : 0);
+      if (wood) budget--;
+      else if (canopy > 0) canopy--; // leaves in 3D round the photographed trunk
+      else continue;
+      if (st) {
+        st.on = true;
+        if (wood !== st.wood && st.fade < 1 && wood) st.fade = 0;
+        st.wood = wood;
+      } else this.solid.set(t, { fade: this.instant ? 1 : 0, on: true, wood, slot: -1, far: -1 });
     }
     const alive = new Set(all);
     for (const t of this.solid.keys()) if (!alive.has(t)) this.solid.delete(t);
     const used = new Map<MoodId, number>();
-    for (const [t, st] of this.solid) {
+    const woods = new Map<MoodId, number>();
+    for (const [t, st] of [...this.solid].sort((a, b) => Number(b[1].wood) - Number(a[1].wood))) {
       const sp = this.species.get(t.mood)!;
       const i = used.get(t.mood) ?? 0;
       if (i >= sp.near!.posH.count) {
@@ -684,7 +705,10 @@ export class Forest {
       sp.near!.rot.setXYZ(i, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st.fade);
       this.q.setFromEuler(this.e.set(0, t.rot, 0));
       this.m4.compose(this.v.set(t.x, y, t.z), this.q, this.s.set(h, h, h));
-      for (const w of sp.near!.wood) w.setMatrixAt(i, this.m4);
+      if (st.wood) {
+        for (const w of sp.near!.wood) if (i < w.instanceMatrix.count) w.setMatrixAt(i, this.m4);
+        woods.set(t.mood, i + 1);
+      }
       st.slot = i;
       used.set(t.mood, i + 1);
     }
@@ -696,8 +720,8 @@ export class Forest {
       sp.near.leaves.visible = n > 0;
       sp.near.posH.needsUpdate = sp.near.rot.needsUpdate = true;
       for (const w of sp.near.wood) {
-        w.count = n;
-        w.visible = n > 0;
+        w.count = Math.min(woods.get(sp.def.id) ?? 0, w.instanceMatrix.count);
+        w.visible = w.count > 0;
         w.instanceMatrix.needsUpdate = true;
       }
     }
@@ -706,7 +730,7 @@ export class Forest {
       if (sp.count >= CAP) continue;
       const h = treeHeight(t), st = this.solid.get(t);
       sp.posH.setXYZW(sp.count, t.x, heightAt(t.x, t.z) - 0.025 * h, t.z, h);
-      sp.rot.setXYZ(sp.count, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st ? st.fade : 0);
+      sp.rot.setXYZ(sp.count, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st?.wood ? st.fade : 0);
       if (st) st.far = sp.count;
       sp.count++;
     }
@@ -716,14 +740,12 @@ export class Forest {
     }
 
     for (const ps of this.kinds.values()) for (const set of ps) for (const im of set) im.count = 0;
-    const BIG = 46, SMALL = this.detail.floor;
-    const flowers = 1 - U.uWinter.value;
+    const BIG = this.aerial ? 80 : 46, SMALL = this.detail.floor * (this.aerial ? 1.5 : 1);
     const drop = (q: Prop, s: number) => {
       const d = Math.hypot(q.x - p.x, q.z - p.z);
       const D = /fern|flower|dandel|celand|periw/.test(q.kind) ? SMALL : BIG;
-      if (d > D) return;
-      const bloom = /flower|dandel|celand|periw/.test(q.kind) ? flowers : 1;
-      const k = s * bloom * Math.min(1, (D - d) / 5);
+      if (d > D || this.clear.some(([x, z, r]) => Math.abs(q.x - x) < r && Math.hypot(q.x - x, q.z - z) < r)) return;
+      const k = s * Math.min(1, (D - d) / 5);
       if (k > 0.03) this.put(q, k);
     };
     for (const { t, d } of all.map((t) => ({ t, d: Math.hypot(t.x - p.x, t.z - p.z) }))) if (d < BIG && t.id > 0) this.undergrowth(t, drop);
@@ -738,14 +760,19 @@ export class Forest {
   obstacles(trees: TreeSave[]): [number, number, number][] {
     const o: [number, number, number][] = [];
     for (const t of [...trees, ...this.wild]) if (Math.hypot(t.x, t.z) < 100) o.push([t.x, t.z, 0.18 + treeHeight(t) * 0.032]);
-    for (const q of this.props) if (/rock_07|stump/.test(q.kind)) o.push([q.x, q.z, q.s * 0.55]);
+    for (const q of this.props) if (/rock_07|stump/.test(q.kind) && !this.clear.some(([x, z, r]) => Math.hypot(q.x - x, q.z - z) < r)) o.push([q.x, q.z, q.s * 0.55]);
     return o;
+  }
+
+  /** A scanned stone, for building cairns. */
+  stone(): { geometry: THREE.BufferGeometry; material: THREE.Material } {
+    const im = this.kinds.get('rock_07')![0][0];
+    return { geometry: im.geometry, material: im.material as THREE.Material };
   }
 
   /** Flower heads for butterflies and bees to visit. */
   flowerSpots(trees: TreeSave[], out: THREE.Vector3[]) {
     out.length = 0;
-    if (U.uWinter.value > 0.5) return;
     for (const t of trees) {
       if (t.growth < 0.45) continue;
       this.undergrowth(t, (q, s) => {

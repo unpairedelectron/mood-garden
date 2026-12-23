@@ -14,6 +14,6 @@ for (const f of ['sw.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'i
 const html = fs.readFileSync(root + 'index.html', 'utf8')
   .replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '')
   .replace('<title>Mood Garden</title>', `<title>Mood Garden</title>
-    <meta name="claude:search" content="Mood Garden, a calm first-person 3D game for phones. Plant a tree for how you feel, then walk through the photo-scanned forest that grows from it. Deer, foxes, birds and butterflies move in as it matures. Weather, seasons, day and night, a memory walk, photo mode and a year view. Also: mood journal, walking simulator, forest garden, cozy nature game.">`);
+    <meta name="claude:search" content="Mood Garden, a calm 3D forest game for phones. Plant trees for how you feel, walk among them, or rise to see your land from the side, the sky and the top. Build a log cabin, sit by a campfire at night with deer and foxes, claim glades, and visit friends in their forests. Seasons, weather, photo mode, memory walk. Also: mood journal, multiplayer garden, cozy nature game, forest realm.">`);
 fs.writeFileSync(root + 'index.html', html);
 console.log('hosted copy ready:', walk(root).length, 'files');

@@ -21,24 +21,30 @@ export const U = {
   uMist: { value: 0 },
   uWind: { value: 1 },
   uWet: { value: 0 },
-  uSnow: { value: 0 },
   uNight: { value: 0 },
   uAutumn: { value: 0 },
-  uWinter: { value: 0 },
+  /** 0 on foot, 1 looking down over the whole forest. */
+  /** Trees closer to the lens than this melt away (metres), so they never hide what you look at. */
+  uLens: { value: 0 },
+  uAerial: { value: 0 },
+  /** The nearest campfire: position and strength. */
+  uFire: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
 /** Distance haze plus ground mist, warmed toward the sun. */
 export const FOG_GLSL = /* glsl */ `
 uniform vec3 uFogColor, uFogSun, uSunDir, uSunColor;
-uniform float uFogDensity, uMist;
+uniform float uFogDensity, uMist, uAerial;
 vec3 hazeColor(vec3 dir) { float s = dot(normalize(dir.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * .5 + .5; return mix(uFogColor, uFogSun, pow(s, 3.5)); }
 vec3 haze(vec3 col, vec3 wp) {
   vec3 v = wp - cameraPosition;
   float d = length(v);
   vec3 dir = v / max(d, .001);
-  float f = 1. - exp(-pow(uFogDensity * d, 1.35));
+  float f = 1. - exp(-pow(uFogDensity * d * (1. - .82 * uAerial), 1.35));
   float low = exp(-max(wp.y + .5, 0.) * .33);
-  f = 1. - (1. - f) * exp(-uMist * low * d * .05);
+  f = 1. - (1. - f) * exp(-uMist * low * d * .05 * (1. - .95 * uAerial));
+  // From above, the land fades out into a ring of mist.
+  f = max(f, uAerial * smoothstep(88., 132., length(wp.xz)));
   float s = pow(max(dot(dir, uSunDir), 0.), 5.);
   return mix(col, hazeColor(dir) + uSunColor * s * .1, f);
 }`;
@@ -52,8 +58,6 @@ export interface NaturalOptions {
   key: string;
   /** Bend in the wind, metres per metre of height. */
   sway?: number;
-  /** 0..1: how readily snow settles. */
-  snow?: number;
   /** Shift greens with the season. */
   season?: boolean;
   /** Light through thin leaves. */
@@ -70,7 +74,7 @@ export interface NaturalOptions {
   light?: string;
 }
 
-/** Give a built-in material the grove's wind, wetness, snow, seasons and haze. */
+/** Give a built-in material the grove's wind, wetness, seasons and haze. */
 export function natural<T extends THREE.Material>(mat: T, o: NaturalOptions): T {
   (mat as unknown as { fog: boolean }).fog = false;
   mat.onBeforeCompile = (s) => {
@@ -108,21 +112,16 @@ export function natural<T extends THREE.Material>(mat: T, o: NaturalOptions): T 
       )
       .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(wPos, 1.);');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;\nuniform float uTime, uWet, uSnow, uNight, uAutumn, uWinter;\n${FOG_GLSL}\n${NOISE}\n${o.fragmentHead ?? ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;\nuniform float uTime, uWet, uNight, uAutumn;\n${FOG_GLSL}\n${NOISE}\n${o.fragmentHead ?? ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          ${o.season
            ? `{ float gr = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * .92) * 14., 0., 1.);
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(2.1, 1.05, .45), gr * uAutumn * .75);
-              diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(.33)) * vec3(1.35, 1.15, .85), gr * uWinter * .6); }`
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(2.1, 1.05, .45), gr * uAutumn * .75); }`
            : ''}
          ${o.color ?? ''}
-         diffuseColor.rgb *= 1. - .38 * uWet;
-         ${o.snow
-           ? `{ float sn = smoothstep(.25, .7, vWN.y + (nNoise(vWP.xz * 3.) - .5) * .5 + (uSnow - .6) * .6) * uSnow * ${o.snow.toFixed(2)};
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.78, .82, .88), sn); }`
-           : ''}`,
+         diffuseColor.rgb *= 1. - .38 * uWet;`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -157,7 +156,7 @@ varying vec3 vD;
 uniform sampler2D tA, tB, tO;
 uniform float uMix, uCloud, uRotA, uRotB, uGainA, uGainB, uGainO, uLow, uTime, uStars;
 uniform vec3 uSunDir, uSunColor, uFogColor, uFogSun;
-uniform float uDisc, uHazeSky;
+uniform float uDisc, uHazeSky, uAerial;
 float h3(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 sky(sampler2D t, vec3 d, float rot) {
   float az = atan(d.z, d.x) / 6.2831853;
@@ -180,12 +179,14 @@ void main() {
   float sd = max(dot(d, uSunDir), 0.);
   c += uSunColor * (pow(sd, 1800.) * 5. + pow(sd, 60.) * .1) * uDisc * (1. - uCloud);
   if (uCloud > .001) c = mix(c, sky(tO, d, uRotA + uTime * .0006) * uGainO, uCloud);
-  { float s = dot(normalize(d.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * .5 + .5; c = mix(c, mix(uFogColor, uFogSun, pow(s, 3.5)), uHazeSky * exp(-max(d.y, 0.) * 7.)); }
+  { float s = dot(normalize(d.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * .5 + .5; c = mix(c, mix(uFogColor, uFogSun, pow(s, 3.5)), uHazeSky * exp(-max(d.y, 0.) * 7.));
+    c = mix(c, uFogColor, uAerial * smoothstep(.06, -.05, d.y)); }
   gl_FragColor = vec4(c, 1.);
 }`;
 
 export type WeatherId = 'clear' | 'breeze' | 'mist' | 'rain';
-export const SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const;
+/** It never snows here: after autumn the grove goes straight back into flower. */
+export const SEASONS = ['spring', 'summer', 'autumn'] as const;
 
 const smooth = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
@@ -199,17 +200,17 @@ export class Environment {
   readonly hemi = new THREE.HemisphereLight(0xffffff, 0x445533, 1);
   hour: number;
   weather: WeatherId = 'clear';
-  /** 0..4, spring to winter; fractional parts blend. */
+  /** 0..3, spring to autumn; fractional parts blend. */
   season = 1;
   rain = 0;
-  snowing = 0;
   cloud = 0;
   exposure = 1;
   /** 0 = night, 1 = full daylight. */
   day = 1;
-  frozen = false;
   /** Share of the grove grown from sorrow; it brings gentle rain a little more often. */
   sorrow = 0;
+  private warp: { h: number; left: number } | null = null;
+  private shift = 0;
   private settings: Settings;
   private info!: { low: number; skies: Record<SkyId | 'overcast', SkyInfo> };
   private tex = new Map<string, THREE.Texture>();
@@ -232,7 +233,7 @@ export class Environment {
       uniforms: {
         tA: { value: null }, tB: { value: null }, tO: { value: null }, uMix: { value: 0 }, uCloud: { value: 0 }, uRotA: { value: 0 }, uRotB: { value: 0 },
         uGainA: { value: 1 }, uGainB: { value: 1 }, uGainO: { value: 1 }, uLow: { value: -10 }, uTime: U.uTime, uStars: { value: 0 },
-        uSunDir: U.uSunDir, uSunColor: U.uSunColor, uFogColor: U.uFogColor, uFogSun: U.uFogSun, uDisc: { value: 1 }, uHazeSky: { value: 0 },
+        uSunDir: U.uSunDir, uSunColor: U.uSunColor, uFogColor: U.uFogColor, uFogSun: U.uFogSun, uAerial: U.uAerial, uDisc: { value: 1 }, uHazeSky: { value: 0 },
       },
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 20), this.mat);
@@ -246,11 +247,9 @@ export class Environment {
     const f = this.fade();
     await Promise.all([this.get(f.a), this.get(f.b), this.get('overcast')]);
     this.applySeason();
-    if (this.frozen) U.uSnow.value = 0.55;
     if (this.weather === 'rain') {
       this.cloud = 1;
-      if (this.frozen) this.snowing = 1;
-      else this.rain = U.uWet.value = 1;
+      this.rain = U.uWet.value = 1;
     }
     this.update(0.001);
   }
@@ -290,6 +289,17 @@ export class Environment {
   setHour(h: number) {
     this.hour = ((h % 24) + 24) % 24;
   }
+  /** Let time run on until this hour. `now` skips straight to it. */
+  waitFor(h: number, now = false) {
+    const left = (h - this.hour + 24) % 24;
+    if (now) {
+      if (this.settings.time === 'clock') this.shift = (this.shift + left) % 24;
+      else this.hour = h;
+    } else this.warp = { h, left };
+  }
+  get waiting() {
+    return !!this.warp;
+  }
   setSettings(s: Settings) {
     this.settings = s;
     this.applySeason();
@@ -302,22 +312,20 @@ export class Environment {
     else {
       const d = new Date();
       const m = d.getMonth() + d.getDate() / 31; // 2 = 1 March
-      s = ((m - 2 + (this.settings.hemisphere === 'south' ? 6 : 0) + 12) % 12) / 3;
+      const q = ((m - 2 + (this.settings.hemisphere === 'south' ? 6 : 0) + 12) % 12) / 3;
+      s = q < 3 ? q : q < 3.5 ? 2 + (q - 3) * 2 : (q - 3.5) * 1.4; // the calendar's winter is half late gold, half early blossom
     }
     this.season = s;
     const w = this.weights();
     U.uAutumn.value = w[2];
-    U.uWinter.value = w[3];
-    this.frozen = w[3] > 0.5;
-    if (!this.frozen) U.uSnow.value = Math.min(U.uSnow.value, 0);
   }
-  /** Blend weights for spring, summer, autumn, winter. Seasons hold, then turn over their last weeks. */
-  weights(): [number, number, number, number] {
-    const i = Math.floor(this.season) % 4;
+  /** Blend weights for spring, summer and autumn. Seasons hold, then turn over their last weeks. */
+  weights(): [number, number, number] {
+    const i = Math.floor(this.season) % 3;
     const k = smooth(0.72, 1, this.season - Math.floor(this.season));
-    const w: [number, number, number, number] = [0, 0, 0, 0];
+    const w: [number, number, number] = [0, 0, 0];
     w[i] = 1 - k;
-    w[(i + 1) % 4] += k;
+    w[(i + 1) % 3] += k;
     return w;
   }
   get seasonName() {
@@ -337,10 +345,18 @@ export class Environment {
     if (!frozenClock) {
       if (this.settings.time === 'clock' && !qs.has('hour')) {
         const n = new Date();
-        this.hour = n.getHours() + n.getMinutes() / 60 + n.getSeconds() / 3600;
+        this.hour = (n.getHours() + n.getMinutes() / 60 + n.getSeconds() / 3600 + this.shift) % 24;
       } else if (!qs.has('hour')) {
         // One game hour a minute; the night passes a little quicker.
         this.hour = (this.hour + (dt / 60) * (this.hour > 20.3 || this.hour < 5 ? 1.7 : 1)) % 24;
+      }
+      if (this.warp) {
+        // The sky wheels round to the hour you are waiting for.
+        const step = Math.min(this.warp.left, dt * Math.min(1.6, 0.35 + this.warp.left * 0.5));
+        this.warp.left -= step;
+        if (this.settings.time === 'clock') this.shift = (this.shift + step) % 24;
+        else this.hour = (this.hour + step) % 24;
+        if (this.warp.left < 0.01) this.warp = null;
       }
       this.left -= dt;
       if (this.left <= 0 && !this.fixedWeather) this.nextWeather();
@@ -349,10 +365,8 @@ export class Environment {
     const go = (v: number, to: number, rate: number) => v + Math.max(-rate * dt, Math.min(rate * dt, to - v));
     this.cloud = go(this.cloud, w === 'rain' ? 1 : w === 'mist' ? 0.55 : 0, 0.05);
     const pour = w === 'rain' && this.cloud > 0.7 ? 1 : 0;
-    this.rain = go(this.rain, this.frozen ? 0 : pour, 0.07);
-    this.snowing = go(this.snowing, this.frozen ? pour : 0, 0.07);
+    this.rain = go(this.rain, pour, 0.07);
     U.uWet.value = go(U.uWet.value, this.rain > 0.3 ? 1 : 0, this.rain > 0.3 ? 0.05 : 0.008);
-    U.uSnow.value = go(U.uSnow.value, this.snowing > 0.3 ? 1 : this.frozen ? 0.45 : 0, this.snowing > 0.3 ? 0.012 : 0.004);
     U.uWind.value = go(U.uWind.value, w === 'breeze' ? 2.1 : w === 'rain' ? 1.5 : w === 'mist' ? 0.4 : 0.9, 0.12);
 
     // ---- blend the two photographed skies
@@ -428,22 +442,23 @@ export class Environment {
     U.uSky.value.copy(zen).multiplyScalar((amb * 2.6) / Math.PI);
     U.uGround.value.copy(this.hemi.groundColor).multiplyScalar((amb * 2.6) / Math.PI);
     const misty = w === 'mist' ? 1 : 0;
-    U.uFogDensity.value += (mix(A.fog, B.fog) + cl * 0.004 + misty * 0.006 + this.rain * 0.003 + this.snowing * 0.006 - U.uFogDensity.value) * Math.min(1, dt * 0.4 + (dt < 0.002 ? 1 : 0));
+    U.uFogDensity.value += (mix(A.fog, B.fog) + cl * 0.004 + misty * 0.006 + this.rain * 0.003 - U.uFogDensity.value) * Math.min(1, dt * 0.4 + (dt < 0.002 ? 1 : 0));
     U.uMist.value += (mix(A.mist, B.mist) + misty * 1.3 - U.uMist.value) * Math.min(1, dt * 0.25 + (dt < 0.002 ? 1 : 0));
     u.uHazeSky.value = Math.min(1, U.uFogDensity.value * 55 + U.uMist.value * 0.35);
     this.exposure = mix(A.exposure, B.exposure);
   }
 
   placeSun(focus: THREE.Vector3, extent: number) {
+    const far = 90 + extent * 0.6;
     const texel = (extent * 2) / this.sun.shadow.mapSize.x;
     this.sun.target.position.set(Math.round(focus.x / texel) * texel, focus.y, Math.round(focus.z / texel) * texel);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(U.uSunDir.value, 90);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(U.uSunDir.value, far);
     this.sun.target.updateMatrixWorld();
   }
 
   describe(): string {
     const h = Math.floor(this.hour), m = Math.floor((this.hour % 1) * 60);
-    const wx = this.snowing > 0.3 ? 'snow' : this.rain > 0.3 ? 'rain' : this.weather === 'mist' ? 'mist' : this.weather === 'breeze' ? 'breezy' : this.day < 0.4 ? 'clear night' : 'clear';
+    const wx = this.rain > 0.3 ? 'rain' : this.weather === 'mist' ? 'mist' : this.weather === 'breeze' ? 'breezy' : this.day < 0.4 ? 'clear night' : 'clear';
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${wx}`;
   }
 }

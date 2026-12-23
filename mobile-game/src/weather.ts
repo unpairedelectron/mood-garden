@@ -1,4 +1,4 @@
-// What falls and drifts through the air: rain, snow, autumn leaves, spring
+// What falls and drifts through the air: rain, autumn leaves, spring
 // petals and sunlit pollen. All of it is moved on the GPU in a box that
 // follows the walker.
 
@@ -11,7 +11,6 @@ export class Air {
   readonly group = new THREE.Group();
   readonly px = { value: 800 };
   private rainU = { ...U, uAmt: { value: 0 } };
-  private flakeU = { ...U, uPx: this.px, uAmt: { value: 0 } };
   private moteU = { ...U, uPx: this.px, uAmt: { value: 1 } };
   private leafU = { ...U, uAmt: { value: 0 }, uTint: { value: new THREE.Color(1, 0.6, 0.15) }, uTint2: { value: new THREE.Color(0.8, 0.3, 0.08) } };
 
@@ -37,7 +36,7 @@ export class Air {
         fragmentShader: `uniform vec3 uSky, uSunColor; varying float vA; void main() { float a = vA * .22; gl_FragColor = vec4((uSky * 1.5 + uSunColor * .2) * a, a * .5); }`,
       })));
     }
-    // Snow and pollen: round points.
+    // Pollen: round points.
     const points = (n: number, u: Record<string, THREE.IUniform>, move: string, frag: string) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(rnd3(n, [22, 11, 22]), 3));
@@ -49,9 +48,6 @@ export class Air {
         fragmentShader: frag,
       })));
     };
-    points(Math.round(1500 * k), this.flakeU,
-      `vec3 p = wrap(o + vec3(t * uWind * .5 + sin(t * .7 + r * 20.) * .4, -t * (.75 + r * .5), cos(t * .6 + r * 30.) * .4), cameraPosition, vec3(22., 11., 22.)); float sz = .018 + r * .016; vA = uAmt * step(r, uAmt + .02);`,
-      `uniform vec3 uSky, uSunColor; varying float vA; varying vec3 vP; void main() { float a = smoothstep(1., .3, length(gl_PointCoord - .5) * 2.) * vA * .9; gl_FragColor = vec4((uSky * 1.1 + uSunColor * .35) * a, a); }`);
     points(Math.round(260 * k), this.moteU,
       `vec3 p = wrap(o + vec3(t * .12 * uWind, sin(t * .25 + r * 30.) * .5, sin(t * .2 + r * 9.) * .5), cameraPosition, vec3(22., 11., 22.)); float sz = .012 + r * .01; vA = uAmt * (.4 + .6 * sin(t * .8 + r * 60.));`,
       `uniform vec3 uSunColor, uSunDir; varying float vA; varying vec3 vP; void main() { float s = pow(max(dot(normalize(vP - cameraPosition), uSunDir), 0.), 4.) * 1.6 + .08; float a = smoothstep(1., 0., length(gl_PointCoord - .5) * 2.) * max(vA, 0.); gl_FragColor = vec4(uSunColor * a * s, 0.); }`);
@@ -82,11 +78,10 @@ export class Air {
     this.group.add(o);
   }
 
-  update(rain: number, snow: number, day: number, cloud: number, season: [number, number, number, number], leaves: number, blossom: number) {
-    const [r, f, m, l] = this.group.children;
+  update(rain: number, day: number, cloud: number, season: [number, number, number], leaves: number, blossom: number) {
+    const [r, m, l] = this.group.children;
     this.rainU.uAmt.value = rain;
-    this.flakeU.uAmt.value = snow;
-    this.moteU.uAmt.value = day * (1 - cloud) * (1 - season[3]);
+    this.moteU.uAmt.value = day * (1 - cloud);
     const petals = season[0] * blossom;
     const fall = season[2] * leaves;
     this.leafU.uAmt.value = Math.max(petals, fall);
@@ -98,7 +93,6 @@ export class Air {
       this.leafU.uTint2.value.setRGB(0.55, 0.16, 0.04);
     }
     r.visible = rain > 0.01;
-    f.visible = snow > 0.01;
     m.visible = this.moteU.uAmt.value > 0.05;
     l.visible = this.leafU.uAmt.value > 0.02;
   }

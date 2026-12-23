@@ -14,12 +14,14 @@ export interface TreeSave {
   /** 0 = just planted, 1 = full grown. */
   growth: number;
 }
+export type BuildKind = 'cabin' | 'round' | 'fire' | 'lantern' | 'bench' | 'table' | 'barrel' | 'basket';
+export interface BuildSave { id: number; kind: BuildKind; x: number; z: number; rot: number; made: number }
 export interface Settings {
   quality: 'auto' | 'low' | 'medium' | 'high';
   /** drift: the day moves on while you watch. clock: always your real time. */
   time: 'drift' | 'clock';
   hemisphere: 'north' | 'south';
-  season: 'auto' | 'spring' | 'summer' | 'autumn' | 'winter';
+  season: 'auto' | 'spring' | 'summer' | 'autumn';
   music: boolean;
 }
 export interface Save {
@@ -39,13 +41,22 @@ export interface Save {
   log: [number, MoodId][];
   /** Trodden ground, packed 4 bits per cell. */
   paths: string;
+  builds: BuildSave[];
+  /** Glades the player holds. */
+  glades: string[];
+  /** What friends see: a forest name and a short name for you. */
+  forestName: string;
+  nick: string;
+  /** Whether friends may visit. */
+  open: boolean;
 }
 
 const KEY = 'moodgarden.grove.v1';
 /** Seconds of play (or away time) for a tree to reach full size. */
 export const GROW_SECONDS = 300;
 export const GARDEN_RADIUS = 74;
-export const MAX_TREES = 120;
+/** Room for trees: each glade beyond the first adds some. */
+export const maxTrees = (s: Save) => 120 + 10 * (s.glades.length - 1);
 
 /** A first guess from the time zone; it can be changed in Settings. */
 function guessHemisphere(): 'north' | 'south' {
@@ -64,6 +75,7 @@ export function freshSave(): Save {
   return {
     v: 2, trees: [], nextId: 1, px: 0, pz: 6, yaw: 0.55, lastSeen: Date.now(), sound: true, met: [], tutorial: 0,
     settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true }, log: [], paths: '',
+    builds: [], glades: ['home'], forestName: '', nick: '', open: false,
   };
 }
 export function loadSave(): Save {
@@ -77,6 +89,7 @@ export function loadSave(): Save {
         // Groves from before the pond existed: move any drowned tree to the bank, and seed the log.
         for (const t of out.trees) [t.x, t.z] = dry(t.x, t.z, 2);
         [out.px, out.pz] = dry(out.px, out.pz);
+        if (!['auto', 'spring', 'summer', 'autumn'].includes(out.settings.season)) out.settings.season = 'auto';
         if (!s.log) out.log = out.trees.map((t) => [t.planted, t.mood]);
         return out;
       }

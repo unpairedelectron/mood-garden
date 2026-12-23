@@ -1,0 +1,30 @@
+// Usage: node tools/camp.mjs
+// Packs hut and camp furniture scans (tools/raw/<asset>) at their real size.
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
+import { flatten, join, prune, quantize, reorder, simplify, weld } from '@gltf-transform/functions';
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+import sharp from 'sharp';
+import fs from 'node:fs';
+
+const raw = new URL('./raw/', import.meta.url).pathname, out = new URL('../public/assets/build/', import.meta.url).pathname;
+await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
+// scan, file, share of triangles to keep, texture size
+for (const [asset, name, keep, px] of [
+  ['wooden_lantern_01', 'lantern', 0.3, 512], ['stone_fire_pit', 'firepit', 0.6, 1024], ['vintage_day_bed', 'bed', 0.8, 1024], ['small_wooden_table_01', 'table', 0.4, 512],
+  ['wooden_stool_02', 'stool', 0.15, 512], ['wine_barrel_01', 'barrel', 0.2, 512], ['painted_wooden_bench', 'bench', 1, 512], ['wicker_basket_01', 'basket', 0.12, 512],
+]) {
+  const doc = await io.read(`${raw}${asset}/${asset}.gltf`);
+  for (const m of doc.getRoot().listMaterials()) m.setMetallicRoughnessTexture(null).setOcclusionTexture(null).setMetallicFactor(0).setRoughnessFactor(1);
+  await doc.transform(flatten(), join(), weld(), simplify({ simplifier: MeshoptSimplifier, ratio: keep, error: 0.02 }), prune());
+  for (const t of doc.getRoot().listTextures()) {
+    const normal = doc.getRoot().listMaterials().some((m) => m.getNormalTexture() === t);
+    t.setImage(await sharp(t.getImage()).resize(normal ? 512 : px, normal ? 512 : px, { fit: 'inside' }).webp({ quality: 78 }).toBuffer()).setMimeType('image/webp').setURI(`${t.getName() || name}.webp`);
+  }
+  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize());
+  doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
+  await io.write(`${out}${name}.glb`, doc);
+  const tris = doc.getRoot().listMeshes().flatMap((m) => m.listPrimitives()).reduce((s, p) => s + (p.getIndices()?.getCount() ?? 0) / 3, 0);
+  console.log(name, tris, 'tris', (fs.statSync(`${out}${name}.glb`).size / 1024) | 0, 'kB');
+}

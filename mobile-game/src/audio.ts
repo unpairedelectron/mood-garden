@@ -44,6 +44,7 @@ export class AudioEngine {
   private volMusic = 0.8;
   private chirpIn = 2;
   private cricketIn = 1;
+  private crackleIn = 0;
   private owlIn = 9;
   private frogIn = 3;
   private flutterAt = 0;
@@ -286,7 +287,7 @@ export class AudioEngine {
 
   // --------------------------------------------------------------- ambience
   /** Per-frame world state -> ambience levels. */
-  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; winter: number }) {
+  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; fire: number }) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime;
@@ -295,7 +296,7 @@ export class AudioEngine {
     const late = (0.5 + 0.5 * Math.sin((t - 0.8) * 0.23) * Math.sin((t - 0.8) * 0.071 + 1.3)) * w.wind;
     this.wind.gain.gain.setTargetAtTime(0.018 + gust * 0.03, t, 0.4);
     this.wind.filter.frequency.setTargetAtTime(300 + gust * 300, t, 0.5);
-    this.leaves.gain.gain.setTargetAtTime(w.trees * (1 - w.winter * 0.7) * (0.004 + late * late * 0.022), t, 0.5);
+    this.leaves.gain.gain.setTargetAtTime(w.trees * (0.004 + late * late * 0.022), t, 0.5);
     this.leaves.filter.frequency.setTargetAtTime(2400 + late * 1300, t, 0.6);
     this.sea.gain.setTargetAtTime(w.water * (0.022 + 0.012 * Math.sin(t * 1.9) * Math.sin(t * 0.7)), t, 0.3);
     this.rain.gain.setTargetAtTime(w.rain * 0.045, t, 0.6);
@@ -305,7 +306,7 @@ export class AudioEngine {
     if (this.chirpIn <= 0) {
       const chorus = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5); // dawn chorus
       this.chirpIn = (0.8 + Math.random() * 6) / (0.35 + w.birds + chorus);
-      if (w.day > 0.4 && w.rain < 0.35 && Math.random() > w.winter * 0.6) this.song(t, Math.floor(Math.random() * 5), w.hour);
+      if (w.day > 0.4 && w.rain < 0.35) this.song(t, Math.floor(Math.random() * 5), w.hour);
     }
     this.cricketIn -= dt;
     if (this.cricketIn <= 0) {
@@ -313,6 +314,14 @@ export class AudioEngine {
       if (w.day < 0.4 && w.crickets && w.rain < 0.3) {
         const f = 3900 + Math.random() * 600, out = this.panner(Math.random() * 1.6 - 0.8);
         for (let i = 0; i < 4; i++) this.tone(out, 'sine', f, t + i * 0.055, 0.025, 0.006, 0.005, 0.03);
+      }
+    }
+    this.crackleIn -= dt;
+    if (this.crackleIn <= 0) {
+      this.crackleIn = 0.03 + Math.random() * Math.random() * 0.5;
+      if (w.fire > 0.02) {
+        this.noiseHit(this.sfxBus, t, 0.012 + Math.random() * 0.03, w.fire * (0.012 + Math.random() * 0.05), 'bandpass', 1200 + Math.random() * 3800, 900, 2);
+        if (Math.random() < 0.4) this.noiseHit(this.sfxBus, t, 0.5, w.fire * 0.03, 'lowpass', 260 + Math.random() * 120, 180, 0.6);
       }
     }
     this.owlIn -= dt;
@@ -326,7 +335,7 @@ export class AudioEngine {
     this.frogIn -= dt;
     if (this.frogIn <= 0) {
       this.frogIn = 0.7 + Math.random() * 3;
-      if (w.day < 0.4 && w.water > 0.15 && w.winter < 0.5) {
+      if (w.day < 0.4 && w.water > 0.15) {
         const out = this.panner(Math.random() * 1.6 - 0.8, true), f = 620 + Math.random() * 500;
         for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) this.tone(out, 'triangle', f, t + i * 0.16, 0.05, 0.018 * w.water, 0.012, 0.06, { glide: f * 1.25 });
       }
@@ -395,7 +404,7 @@ export class AudioEngine {
   }
 
   // -------------------------------------------------------------------- sfx
-  footstep(surface: 'grass' | 'sand' | 'leaves' | 'snow' | 'water', run: boolean) {
+  footstep(surface: 'grass' | 'sand' | 'leaves' | 'wood' | 'water', run: boolean) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const v = (run ? 0.085 : 0.055) * (0.8 + Math.random() * 0.4);
@@ -403,8 +412,9 @@ export class AudioEngine {
       this.noiseHit(this.sfxBus, t, 0.26, v * 1.5, 'bandpass', 900 + Math.random() * 300, 380, 0.9);
     } else if (surface === 'sand') {
       this.noiseHit(this.sfxBus, t, 0.12, v, 'bandpass', 700 + Math.random() * 200, 500, 0.7);
-    } else if (surface === 'snow') {
-      for (let i = 0; i < 5; i++) this.noiseHit(this.sfxBus, t + i * 0.028 + Math.random() * 0.01, 0.05, v * 0.9, 'bandpass', 1300 + Math.random() * 900, 900, 1.6);
+    } else if (surface === 'wood') {
+      this.tone(this.sfxBus, 'sine', 150 + Math.random() * 30, t, 0.03, v * 1.6, 0.002, 0.09, { glide: 80 });
+      this.noiseHit(this.sfxBus, t, 0.05, v * 0.7, 'bandpass', 900, 500, 1.4);
     } else if (surface === 'leaves') {
       for (let i = 0; i < 6; i++) this.noiseHit(this.sfxBus, t + Math.random() * 0.13, 0.025 + Math.random() * 0.04, v * (0.5 + Math.random()), 'bandpass', 2600 + Math.random() * 3200, 2000, 1.4);
       this.tone(this.sfxBus, 'sine', 100, t, 0.03, v * 0.4, 0.003, 0.06, { glide: 60 });
@@ -412,6 +422,13 @@ export class AudioEngine {
       this.noiseHit(this.sfxBus, t, 0.11, v, 'bandpass', 2300 + Math.random() * 900, 1300, 0.8);
       this.tone(this.sfxBus, 'sine', 110, t, 0.03, v * 0.5, 0.003, 0.06, { glide: 60 });
     }
+  }
+  /** One mallet blow while something is being built. */
+  knock() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.tone(this.sfxBus, 'triangle', 240 + Math.random() * 90, t, 0.02, 0.09, 0.001, 0.07, { glide: 130 });
+    this.noiseHit(this.sfxBus, t, 0.03, 0.06, 'bandpass', 1500 + Math.random() * 500, 900, 1.2);
   }
   deliver(i: number) {
     if (!this.ctx) return;

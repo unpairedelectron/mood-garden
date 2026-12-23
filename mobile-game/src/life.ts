@@ -239,22 +239,22 @@ export class Wildlife {
     };
     for (const c of this.creatures) c.here = here[c.id];
 
-    const cold = U.uWinter.value > 0.5;
     const wet = U.uWet.value > 0.5;
-    this.animals.setWant(
-      { deer: here.deer ? (s.grown >= 12 ? 3 : 2) : 0, stag: here.stag ? 1 : 0, fox: here.fox && (night || this.dusk) ? 1 : 0 },
-      here.songbirds && !night && !wet ? Math.min(6, 2 + Math.floor(s.grown / 4)) : 0,
-    );
-    for (const f of this.dragon) f.root.visible = here.dragonflies && !night && !cold && !wet;
+    this.base = {
+      deer: here.deer ? (s.grown >= 12 ? 3 : 2) : 0, stag: here.stag ? 1 : 0, fox: here.fox && (night || this.dusk) ? 1 : 0,
+      birds: here.songbirds && !night && !wet ? Math.min(6, 2 + Math.floor(s.grown / 4)) : 0,
+    };
+    this.apply();
+    for (const f of this.dragon) f.root.visible = here.dragonflies && !night && !wet;
 
     // Butterflies: more with every flowering tree.
-    const want = here.butterflies && !night && !cold && !wet ? Math.min(12, 2 + s.flowering * 2 + Math.floor(s.grown / 2)) : 0;
+    const want = here.butterflies && !night && !wet ? Math.min(12, 2 + s.flowering * 2 + Math.floor(s.grown / 2)) : 0;
     while (this.butterflies.length < want) this.addButterfly();
     while (this.butterflies.length > want) this.group.remove(this.butterflies.pop()!.root);
 
     // Bees hover at flower spots.
     const pos = this.bees.geometry.attributes.position as THREE.BufferAttribute;
-    this.beeCount = here.bees && !night && !cold && !wet ? Math.min(pos.count, this.spots.length * 3) : 0;
+    this.beeCount = here.bees && !night && !wet ? Math.min(pos.count, this.spots.length * 3) : 0;
     for (let i = 0; i < this.beeCount; i++) {
       const sp = this.spots[i % this.spots.length];
       pos.setXYZ(i, sp.x, sp.y + 0.1, sp.z);
@@ -280,6 +280,19 @@ export class Wildlife {
   }
 
   dusk = false;
+  /** Sitting at a fire at night brings a visitor or two, even to a young forest. */
+  set fireside(on: boolean) {
+    if (on === this.guests) return;
+    this.guests = on;
+    this.apply();
+    if (on) for (const a of this.animals.herd) a.gather(this.animals.calm!.at);
+  }
+  private guests = false;
+  private base = { deer: 0, stag: 0, fox: 0, birds: 0 };
+  private apply() {
+    const b = this.base, g = this.guests && this.stats.grown >= 1 ? 1 : 0;
+    this.animals.setWant({ deer: Math.max(b.deer, g), stag: b.stag, fox: Math.max(b.fox, g && this.stats.grown >= 4 ? 1 : 0) }, b.birds);
+  }
   private dragon: { root: THREE.Group; wings: THREE.Mesh[]; to: THREE.Vector3; wait: number; seed: number }[] = [];
   private buildDragonflies() {
     const body = new THREE.CylinderGeometry(0.035, 0.018, 1, 6).rotateX(Math.PI / 2).translate(0, 0, -0.3);
@@ -335,7 +348,7 @@ export class Wildlife {
       }
     }
     this.fireU.uCenter.value.copy(walker).y += 1.4;
-    const wantFire = this.night && this.stats.grown >= 3 && U.uWinter.value < 0.5 ? 1 : 0;
+    const wantFire = this.night && this.stats.grown >= 3 ? 1 : 0;
     this.fireU.uShow.value += (wantFire - this.fireU.uShow.value) * Math.min(1, dt);
     this.fire.visible = this.fireU.uShow.value > 0.01;
 

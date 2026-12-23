@@ -1,7 +1,7 @@
 # Mood Garden — mobile game
 
-Plant a forest from how you feel, then walk through it. First person, built for phones: left stick to walk,
-drag to look.
+Plant a forest from how you feel, walk through it, build a hut in it, and see it from any angle. Built for
+phones: left stick to walk, drag to look, pinch to rise above the trees, twist two fingers to turn the view.
 
 ## How it plays
 
@@ -9,7 +9,7 @@ drag to look.
 
    | Feeling | Tree | Through the year |
    | --- | --- | --- |
-   | Joy | Golden oak | turns gold in autumn, thins in winter |
+   | Joy | Golden oak | turns gold in autumn |
    | Calm | Shade tree | turns deep orange |
    | Love | Jacaranda | flowers violet in spring |
    | Hope | Fir | evergreen |
@@ -35,12 +35,21 @@ drag to look.
    | The stag | fourteen trees are grown, three of them conifers |
 
 5. **The world keeps moving.** The day drifts from your real time at an hour a minute (or follows your clock),
-   weather passes through (clear, breeze, mist, rain, snow in winter), and the seasons follow the calendar.
+   weather passes through (clear, breeze, mist, rain), and spring, summer and autumn follow the calendar. There is no snow.
+6. **Look at it from anywhere.** The camera button offers Eyes, Behind, Side, Sky and Top, plus Circle, which
+   drifts slowly round. All of them work in photo mode too.
+7. **Build a camp.** Log cabin, campfire and lantern from the start; roundhouse, bench, feeding basket, barrel and
+   table as you claim land. Sleep in a hut till morning, or sit by a fire at night and the animals come close.
+8. **Claim the land.** The forest has nine glades. Grow three trees in one, walk to its cairn and it is yours for
+   good: a flag, room for ten more trees, and more to build. Nobody can take land from anyone.
+9. **Visit friends.** Set your forest to Open and people viewing the same hosted page can walk in it with you and
+   wave. Or swap forest codes, which work anywhere. Visitors cannot change anything.
 
 From the menu: **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
 zoom and take a picture. **Your year** shows what you have felt month by month, and still counts trees you let go.
 
-Saves live on the device. There is no account and nothing is sent anywhere.
+Saves live on the device. Nothing is sent anywhere until you set your forest to Open or copy its code. What is
+shared is tree kinds and places, buildings, glades, forest name and nickname, never the notes on your trees.
 
 ## Run it
 
@@ -75,6 +84,8 @@ URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear
 
 - Frame rate has only been measured in a software renderer, never on a phone. One frame costs roughly 0.5 to
   0.9 million triangles and 250 to 280 draw calls depending on quality.
+- Live visits need the hosted copy (Claude artifact), whose page provides the shared room. Elsewhere, only forest
+  codes work. They have been tested with two browser pages and a stand-in room, not with real players.
 - Leaves very close to your face dissolve rather than turning blurry.
 - All sound is synthesised, including the birds. Field recordings would be a real improvement.
 - The animals are good at a few metres and simple up close. Small birds and insects are procedural.

@@ -160,16 +160,22 @@ class Animal {
       if (shore(this.target.x, this.target.y) > 1.5 && this.target.length() < 86) return;
     }
   }
+  /** Come in toward a fire. */
+  gather(p: THREE.Vector3) {
+    this.roam(p, 3.8, 6.5);
+    this.mode = 'walk';
+    this.t = 30;
+  }
   enter(walker: THREE.Vector3) {
     this.roam(walker, 10, 17);
   }
-  update(dt: number, walker: THREE.Vector3, walkerSpeed: number, solid: [number, number, number][]) {
+  update(dt: number, walker: THREE.Vector3, walkerSpeed: number, solid: [number, number, number][], calm: Calm | null) {
     const S = SPEC[this.kind];
     const dx = this.pos.x - walker.x, dz = this.pos.z - walker.z;
     const d = Math.hypot(dx, dz);
     this.t -= dt;
     // Standing quietly lets them come close; walking up or running sends them off.
-    const nerve = S.shy * (walkerSpeed > 3 ? 1.7 : walkerSpeed > 0.4 ? 1 : 0.45);
+    const nerve = S.shy * (calm?.sit ? 0.3 : walkerSpeed > 3 ? 1.7 : walkerSpeed > 0.4 ? 1 : 0.45);
     if (this.mode !== 'flee' && d < nerve) {
       this.mode = 'flee';
       this.t = 4 + Math.random() * 2;
@@ -177,10 +183,11 @@ class Animal {
       this.target.set(this.pos.x + Math.cos(a) * 34, this.pos.z + Math.sin(a) * 34);
     } else if (this.mode === 'look' || this.mode === 'graze') {
       if (this.t <= 0) {
-        if (this.leaving || d > 34 || Math.random() < 0.35) {
+        if (this.leaving || d > (calm?.sit ? 9 : 34) || Math.random() < 0.35) {
           this.mode = 'walk';
           this.t = 24;
           if (this.leaving) this.target.set(this.pos.x + (dx / (d || 1)) * 40, this.pos.z + (dz / (d || 1)) * 40);
+          else if (calm && (calm.sit || Math.random() < 0.6)) this.roam(calm.at, calm.sit ? 3.8 : 1.2, calm.sit ? 7.5 : 4);
           else this.roam(walker, 9, 22);
         } else {
           this.mode = this.mode === 'look' ? 'graze' : 'look';
@@ -261,7 +268,11 @@ function birdParts() {
   return { body: all, wing };
 }
 
+/** Somewhere animals feel safe: a fire you are sitting at, or a feeding basket. */
+export interface Calm { at: THREE.Vector3; sit: boolean }
+
 export class Animals {
+  calm: Calm | null = null;
   readonly group = new THREE.Group();
   readonly herd: Animal[] = [];
   private kits = new Map<Beast, Kit>();
@@ -278,6 +289,11 @@ export class Animals {
   setWant(w: Record<Beast, number>, birds: number) {
     this.want = w;
     this.wantBirds = birds;
+  }
+
+  /** Everyone goes home (used when moving to another forest). */
+  clear() {
+    for (const h of this.herd.splice(0)) this.group.remove(h.root);
   }
 
   private async load(k: Beast) {
@@ -345,12 +361,14 @@ export class Animals {
           this.next = 4 + Math.random() * 5;
           // Walk in from the trees, some way off.
           const a = Math.random() * 6.28;
-          let x = walker.x + Math.cos(a) * 36, z = walker.z + Math.sin(a) * 36;
+          const far = this.calm?.sit ? 17 : 36;
+          let x = walker.x + Math.cos(a) * far, z = walker.z + Math.sin(a) * far;
           const r = Math.hypot(x, z);
           if (r > 84) [x, z] = [(x / r) * 84, (z / r) * 84];
           if (shore(x, z) > 2) {
             const b = new Animal(k, this.kits.get(k)!, x, z);
-            b.enter(walker);
+            if (this.calm?.sit) b.gather(this.calm.at);
+            else b.enter(walker);
             this.herd.push(b);
             this.group.add(b.root);
           }
@@ -358,8 +376,9 @@ export class Animals {
       }
       here.forEach((a, i) => (a.leaving = i >= this.want[k]));
     }
+    const calm = this.calm;
     const near = solid.filter((o) => this.herd.some((a) => Math.abs(o[0] - a.pos.x) < 4 && Math.abs(o[1] - a.pos.z) < 4));
-    for (const a of this.herd) a.update(dt, walker, speed, near);
+    for (const a of this.herd) a.update(dt, walker, speed, near, calm);
     for (let i = this.herd.length - 1; i >= 0; i--) if (this.herd[i].gone) this.group.remove(this.herd.splice(i, 1)[0].root);
     this.updateBirds(dt, walker, speed);
   }

@@ -19,7 +19,7 @@ export class Pond {
         uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uHeight: { value: null }, uRain: { value: 0 } },
         vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
           void main() { vUv = textureMatrix * vec4(position, 1.); vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain, uSnow; uniform vec3 uSky;
+        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain; uniform vec3 uSky;
           varying vec4 vUv; varying vec3 vW;
           ${FOG_GLSL}
           float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -52,9 +52,6 @@ export class Pond {
             vec3 c = mix(body, refl, clamp(fres + .16, 0., 1.));
             vec3 R = reflect(-V, n);
             c += uSunColor * pow(max(dot(R, uSunDir), 0.), 420.) * 5.;
-            // Thin ice creeps in from the bank once snow has settled.
-            float ice = smoothstep(.55, .95, uSnow) * smoothstep(-6., -.5, shoreD + n2(vW.xz * 1.5) * 2.);
-            c = mix(c, (uSky + uSunColor * .5) * vec3(.42, .48, .54), ice * .75);
             float edge = smoothstep(.55, -.35, shoreD + (h0 - .45) * .5);
             gl_FragColor = vec4(haze(c, vW), edge);
           }`,
