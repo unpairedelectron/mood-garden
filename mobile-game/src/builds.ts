@@ -257,7 +257,7 @@ export class Builds {
       stone: m('stone', stone, stoneN, [0.85, 0.83, 0.78], moss), thatch: m('thatch', thatch, thatchN, [2.4, 1.85, 1.15], moss), glass: this.pane,
     };
     this.geo.set('cabin', this.merge(cabin())).set('round', this.merge(roundhouse())).set('fire', this.merge(campfire()));
-    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket'].map(async (n) => {
+    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple'].map(async (n) => {
       const gltf = await loader.loadAsync(`${ASSETS}${n}.glb`);
       const g = new THREE.Group(), box3 = new THREE.Box3();
       gltf.scene.updateMatrixWorld(true);
@@ -430,8 +430,9 @@ export class Builds {
     }
     const t = U.uTime.value, flick = 0.86 + 0.1 * Math.sin(t * 11) * Math.sin(t * 7.3) + 0.08 * Math.sin(t * 23 + 1);
     const f = (fire as Live | null)?.fire, reach = f ? Math.min(1, (45 - fd) / 10) * f.on.value : 0;
+    if (f && this.breath !== 1) f.on.value *= this.breath;
     if (f) this.fireLight.position.copy(f.pos).y += 0.75;
-    this.fireLight.intensity = reach * flick * (2 + night * 10);
+    this.fireLight.intensity = reach * this.breath * flick * (2 + night * 10);
     if (f) U.uFire.value.set(f.pos.x, f.pos.y + 0.9, f.pos.z, reach * flick * (0.04 + night * 0.6));
     else U.uFire.value.w = 0;
     const L = (lamp as Live | null)?.lamp;
@@ -441,7 +442,13 @@ export class Builds {
     this.fireNear = f ? Math.max(0, 1 - fd / 11) : 0;
   }
   fireNear = 0;
+  /** Swells and sinks the fire while you breathe with it; 1 is ordinary. */
+  breath = 1;
 
+  /** Shared scanned materials, for the boat and jetty. */
+  wood(k: 'plank' | 'bark') {
+    return this.mats[k];
+  }
   // ------------------------------------------------------------- questions
   private local(l: { save: BuildSave }, x: number, z: number): [number, number] {
     const dx = x - l.save.x, dz = z - l.save.z, c = Math.cos(l.save.rot), s = Math.sin(l.save.rot);

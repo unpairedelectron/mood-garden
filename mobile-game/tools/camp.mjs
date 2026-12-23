@@ -13,7 +13,7 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 // scan, file, share of triangles to keep, texture size
 for (const [asset, name, keep, px] of [
   ['wooden_lantern_01', 'lantern', 0.3, 512], ['stone_fire_pit', 'firepit', 0.6, 1024], ['vintage_day_bed', 'bed', 0.8, 1024], ['small_wooden_table_01', 'table', 0.4, 512],
-  ['wooden_stool_02', 'stool', 0.15, 512], ['wine_barrel_01', 'barrel', 0.2, 512], ['painted_wooden_bench', 'bench', 1, 512], ['wicker_basket_01', 'basket', 0.12, 512],
+  ['wooden_stool_02', 'stool', 0.15, 512], ['wine_barrel_01', 'barrel', 0.2, 512], ['painted_wooden_bench', 'bench', 1, 512], ['wicker_basket_01', 'basket', 0.12, 512], ['food_apple_01', 'apple', 0.25, 256],
 ]) {
   const doc = await io.read(`${raw}${asset}/${asset}.gltf`);
   for (const m of doc.getRoot().listMaterials()) m.setMetallicRoughnessTexture(null).setOcclusionTexture(null).setMetallicFactor(0).setRoughnessFactor(1);

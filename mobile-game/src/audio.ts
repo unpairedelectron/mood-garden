@@ -152,7 +152,9 @@ export class AudioEngine {
 
   suspend(on: boolean) {
     if (!this.ctx) return;
-    this.master.gain.setTargetAtTime(on ? this.volMaster * 0.25 : this.volMaster, this.ctx.currentTime, 0.2);
+    // Silent whenever the game is not in front; phones may also stop the sound for a call.
+    if (on) void this.ctx.suspend().catch(() => {});
+    else void this.ctx.resume().catch(() => {});
   }
 
   // ----------------------------------------------------------------- voices
@@ -429,6 +431,31 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     this.tone(this.sfxBus, 'triangle', 240 + Math.random() * 90, t, 0.02, 0.09, 0.001, 0.07, { glide: 130 });
     this.noiseHit(this.sfxBus, t, 0.03, 0.06, 'bandpass', 1500 + Math.random() * 500, 900, 1.2);
+  }
+  /** The soft click of a camera. */
+  shutter() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.noiseHit(this.sfxBus, t, 0.03, 0.12, 'bandpass', 2600, 1800, 1.2);
+    this.noiseHit(this.sfxBus, t + 0.07, 0.04, 0.09, 'bandpass', 1700, 1100, 1.2);
+  }
+  /** Air drawn in or let go, with the guide by the fire. */
+  breath(rising: boolean, len: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    s.buffer = this.noise;
+    s.loop = true;
+    f.type = 'bandpass';
+    f.Q.value = 0.7;
+    f.frequency.setValueAtTime(rising ? 380 : 900, t);
+    f.frequency.linearRampToValueAtTime(rising ? 950 : 340, t + len);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.04, t + len * (rising ? 0.75 : 0.2));
+    g.gain.linearRampToValueAtTime(0, t + len * 0.98);
+    s.connect(f).connect(g).connect(this.sfxBus);
+    s.start(t);
+    s.stop(t + len);
+    if (rising) this.bell(this.reverb, 69, t, 0.05, 3);
   }
   deliver(i: number) {
     if (!this.ctx) return;

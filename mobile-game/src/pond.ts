@@ -7,7 +7,7 @@ import { POND, WORLD } from './terrain';
 
 export class Pond {
   readonly mesh: Reflector;
-  constructor(size: number, height: THREE.Texture) {
+  constructor(size: number, height: THREE.Texture, boat: { value: THREE.Vector3 }) {
     const geo = new THREE.CircleGeometry(POND.r * 1.35, 48);
     this.mesh = new Reflector(geo, {
       textureWidth: size,
@@ -19,7 +19,7 @@ export class Pond {
         uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uHeight: { value: null }, uRain: { value: 0 } },
         vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
           void main() { vUv = textureMatrix * vec4(position, 1.); vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain; uniform vec3 uSky;
+        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain; uniform vec3 uBoat; uniform vec3 uSky;
           varying vec4 vUv; varying vec3 vW;
           ${FOG_GLSL}
           float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -42,6 +42,7 @@ export class Pond {
             float h0 = waves(vW.xz);
             vec2 slope = vec2(waves(vW.xz + vec2(e, 0.)) - h0, waves(vW.xz + vec2(0., e)) - h0) / e * (.012 + .022 * uWind);
             slope += drops(vW.xz) * .16 * uRain;
+            { vec2 b = vW.xz - uBoat.xy; float q = length(b); slope += b / max(q, .2) * sin(q * 7. - uTime * 5.) * exp(-q * .55) * (.012 + .07 * uBoat.z); }
             vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
             vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
             vec4 uv = vUv; uv.xy += slope * uv.w * .32;
@@ -60,6 +61,7 @@ export class Pond {
     const m = this.mesh.material as THREE.ShaderMaterial;
     Object.assign(m.uniforms, U);
     m.uniforms.uHeight.value = height;
+    m.uniforms.uBoat = boat;
     m.transparent = true;
     m.depthWrite = false;
     this.mesh.rotation.x = -Math.PI / 2;

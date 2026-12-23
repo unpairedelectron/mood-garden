@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { natural } from './env';
 import { loader } from './forest';
+import type { Kin } from './state';
 import { heightAt, shore } from './terrain';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/`;
@@ -121,7 +122,7 @@ function refine(parts: THREE.SkinnedMesh[], coat: [number, number, number]): THR
 interface Kit { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip>; scale: number }
 
 type Mode = 'graze' | 'look' | 'walk' | 'flee';
-class Animal {
+export class Animal {
   readonly root: THREE.Object3D;
   readonly pos = new THREE.Vector3();
   leaving = false;
@@ -153,6 +154,23 @@ class Animal {
     this.acts.get(this.cur)?.fadeOut(fade);
     this.cur = name;
   }
+  /** Which of your acquaintances this is, once introduced. */
+  kin: Kin | null = null;
+  /** Something to eat on the ground, and how long it has been eating. */
+  private treat: THREE.Vector3 | null = null;
+  private eaten = 0;
+  /** Keeps you company while true. */
+  follow = false;
+  offer(at: THREE.Vector3) {
+    this.treat = at.clone();
+    this.eaten = 0;
+    this.mode = 'walk';
+    this.t = 40;
+  }
+  get hungry() {
+    return !!this.treat;
+  }
+  onAte: () => void = () => {};
   private roam(around: THREE.Vector3, lo: number, hi: number) {
     for (let i = 0; i < 12; i++) {
       const a = Math.random() * 6.28, d = lo + Math.random() * (hi - lo);
@@ -175,15 +193,49 @@ class Animal {
     const d = Math.hypot(dx, dz);
     this.t -= dt;
     // Standing quietly lets them come close; walking up or running sends them off.
-    const nerve = S.shy * (calm?.sit ? 0.3 : walkerSpeed > 3 ? 1.7 : walkerSpeed > 0.4 ? 1 : 0.45);
+    // Each apple shared makes it a little less wary of you, for good.
+    const ease = Math.max(0.12, 1 - (this.kin?.trust ?? 0) * 0.17);
+    const nerve = this.follow ? 0 : S.shy * ease * (this.treat ? (walkerSpeed > 1.2 ? 0.8 : 0) : calm?.sit ? 0.3 : walkerSpeed > 3 ? 1.7 : walkerSpeed > 0.4 ? 1 : 0.45);
+    if (this.treat && this.mode !== 'flee') {
+      this.target.set(this.treat.x, this.treat.z);
+      const reach = Math.hypot(this.pos.x - this.treat.x, this.pos.z - this.treat.z), stop = S.height * 0.55;
+      if (reach < stop + 0.12) {
+        this.mode = 'graze';
+        this.t = 9;
+        this.eaten += dt;
+        const face = Math.atan2(this.treat.x - this.pos.x, this.treat.z - this.pos.z) - this.yaw;
+        this.yaw += Math.atan2(Math.sin(face), Math.cos(face)) * Math.min(1, dt * 3);
+        if (this.eaten > 4.2) {
+          this.treat = null;
+          this.t = 2;
+          this.onAte();
+        }
+      } else {
+        this.mode = 'walk';
+        this.t = 9;
+      }
+    } else if (this.follow && this.mode !== 'flee') {
+      if (d > 3.4 || (d > 2.6 && this.mode === 'walk')) {
+        this.target.set(walker.x + (dx / (d || 1)) * 2.1, walker.z + (dz / (d || 1)) * 2.1);
+        this.mode = 'walk';
+        this.t = 6;
+      } else if (this.mode === 'walk') {
+        this.mode = 'look';
+        this.t = 3;
+      }
+    }
     if (this.mode !== 'flee' && d < nerve) {
       this.mode = 'flee';
+      this.treat = null;
       this.t = 4 + Math.random() * 2;
       const a = Math.atan2(dz, dx) + (Math.random() - 0.5) * 0.9;
       this.target.set(this.pos.x + Math.cos(a) * 34, this.pos.z + Math.sin(a) * 34);
     } else if (this.mode === 'look' || this.mode === 'graze') {
       if (this.t <= 0) {
-        if (this.leaving || d > (calm?.sit ? 9 : 34) || Math.random() < 0.35) {
+        if (this.follow) {
+          this.mode = this.mode === 'look' ? 'graze' : 'look';
+          this.t = 4 + Math.random() * 4;
+        } else if (this.leaving || d > (calm?.sit ? 9 : 34) || Math.random() < 0.35) {
           this.mode = 'walk';
           this.t = 24;
           if (this.leaving) this.target.set(this.pos.x + (dx / (d || 1)) * 40, this.pos.z + (dz / (d || 1)) * 40);
@@ -197,13 +249,13 @@ class Animal {
         this.mode = 'look';
         this.t = 2.5;
       }
-    } else if (this.target.distanceTo(new THREE.Vector2(this.pos.x, this.pos.z)) < 1.2 || this.t <= 0) {
+    } else if (!this.treat && (Math.hypot(this.target.x - this.pos.x, this.target.y - this.pos.z) < 1.2 || this.t <= 0)) {
       this.mode = 'look';
       this.t = 2 + Math.random() * 2;
     }
     if (this.leaving && d > 44) this.gone = true;
 
-    const want = this.mode === 'flee' ? S.run : this.mode === 'walk' ? S.walk : 0;
+    const want = this.mode === 'flee' ? S.run : this.mode === 'walk' ? S.walk * (this.follow ? 1 + Math.min(3.2, Math.max(0, d - 3) * 0.55) : this.treat ? 1.25 : 1) : 0;
     this.speed += (want - this.speed) * Math.min(1, dt * (this.mode === 'flee' ? 3.5 : 2.5));
     if (want > 0) {
       let vx = this.target.x - this.pos.x, vz = this.target.y - this.pos.z;
@@ -235,11 +287,11 @@ class Animal {
     this.root.position.copy(this.pos);
     this.root.rotation.set(-Math.atan2(ahead - y, 0.6) * 0.8, this.yaw, 0, 'YXZ');
 
-    if (this.speed > S.walk * 1.8) this.play('Gallop', 0.25);
+    if (this.speed > S.walk * (this.follow ? 3.2 : 1.8)) this.play('Gallop', 0.25);
     else if (this.speed > S.walk * 0.35) this.play('Walk');
     else this.play(this.mode === 'graze' ? 'Eating' : 'Idle', 0.6);
     const a = this.acts.get(this.cur);
-    if (a) a.timeScale = this.cur === 'Walk' ? 0.75 : this.cur === 'Gallop' ? 1.05 : 0.7;
+    if (a) a.timeScale = this.cur === 'Walk' ? 0.75 * Math.max(1, this.speed / S.walk) : this.cur === 'Gallop' ? 1.05 : 0.7;
     this.mixer.update(dt);
   }
 }
@@ -275,6 +327,17 @@ export class Animals {
   calm: Calm | null = null;
   readonly group = new THREE.Group();
   readonly herd: Animal[] = [];
+  /** Which acquaintances may turn up here (empty when visiting someone). */
+  kin: Kin[] = [];
+  private introduce(a: Animal) {
+    const of = this.kin.filter((k) => k.kind === a.kind && !this.herd.some((o) => o.kin === k));
+    // The one who knows you best comes first.
+    a.kin = of.sort((p, q) => q.trust - p.trust)[0] ?? null;
+    if (!a.kin && this.kin.length < 8 && this.kin.filter((k) => k.kind === a.kind).length < (a.kind === 'deer' ? 3 : 1)) this.kin.push((a.kin = { kind: a.kind, name: '', trust: 0, fed: 0 }));
+  }
+  perched(): THREE.Object3D[] {
+    return this.birds.filter((b) => b.fly >= 1).map((b) => b.root);
+  }
   private kits = new Map<Beast, Kit>();
   private loading = new Set<Beast>();
   private want: Record<Beast, number> = { deer: 0, stag: 0, fox: 0 };
@@ -346,6 +409,7 @@ export class Animals {
     if (!this.kits.has(k)) await this.load(k);
     const a = new Animal(k, this.kits.get(k)!, x, z);
     a.enter(new THREE.Vector3(x, 0, z));
+    this.introduce(a);
     this.herd.push(a);
     this.group.add(a.root);
     return a;
@@ -369,12 +433,13 @@ export class Animals {
             const b = new Animal(k, this.kits.get(k)!, x, z);
             if (this.calm?.sit) b.gather(this.calm.at);
             else b.enter(walker);
+            this.introduce(b);
             this.herd.push(b);
             this.group.add(b.root);
           }
         }
       }
-      here.forEach((a, i) => (a.leaving = i >= this.want[k]));
+      here.forEach((a, i) => (a.leaving = i >= this.want[k] && !a.follow && !a.hungry));
     }
     const calm = this.calm;
     const near = solid.filter((o) => this.herd.some((a) => Math.abs(o[0] - a.pos.x) < 4 && Math.abs(o[1] - a.pos.z) < 4));

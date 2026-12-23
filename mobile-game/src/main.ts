@@ -2,14 +2,20 @@ import '@fontsource/cormorant-garamond/400.css';
 import '@fontsource/cormorant-garamond/400-italic.css';
 import '@fontsource-variable/inter';
 import './style.css';
+import type { Animal } from './animals';
 import { AudioEngine } from './audio';
+import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
 import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './friends';
+import { GUIDE, PAGE } from './guide';
+import { buzz, canShare, give, isApp, ready, restore, setBuzz, share, shell } from './native';
 import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
 import { TREES_TO_CLAIM, nextRank, rankOf } from './realm';
-import { applyAway, clearSave, loadSave, maxTrees, type BuildKind, type Settings, type TreeSave } from './state';
+import { KEY, applyAway, clearSave, loadSave, maxTrees, saving, tidy, writeSave, type BuildKind, type Settings, type TreeSave } from './state';
 import { World, type Action, type Label, type View } from './world';
+import { deed, today, wishText, type Deed } from './wishes';
 
+await restore(KEY);
 const save = loadSave();
 const isNew = save.trees.length === 0;
 const matured = applyAway(save);
@@ -31,7 +37,7 @@ const VIEWS: [View, string][] = [['eyes', 'Eyes'], ['follow', 'Behind'], ['side'
 
 ui.innerHTML = `
   <header class="top">
-    <div class="pill" id="countPill"><i class="leaf"></i><b id="count">0</b><span id="countLabel">trees</span></div>
+    <button class="pill" id="countPill" aria-label="Today in your forest"><i class="leaf"></i><b id="count">0</b><span id="countLabel">trees</span><span class="dots" id="dots" aria-hidden="true"></span></button>
     <button class="round round--first" id="viewBtn" aria-label="Camera angles" aria-expanded="false">${icon('camera')}</button>
     <button class="round" id="friendsBtn" aria-label="Friends">${icon('friends')}<em id="friendDot" hidden></em></button>
     <button class="round" id="menuBtn" aria-label="Menu"><i></i><i></i><i></i></button>
@@ -45,6 +51,8 @@ ui.innerHTML = `
   <div class="caption" id="caption"></div>
   <div class="toast" id="toast"></div>
   <div class="stick" id="stick"><div class="stick__knob" id="knob"></div></div>
+  <div class="film" id="film"><b id="filmDate"></b><div class="film__bar"><i id="filmBar"></i></div><button id="filmStop">Stop</button></div>
+  <div class="breath" id="breath" role="status"><div class="breath__ring"><i></i></div><b id="breathWord"></b><span id="breathLeft"></span><button id="breathStop">Finish</button></div>
   <div class="tour" id="tour"><span id="tourText"></span><button id="tourStop">End walk</button></div>
   <div class="photo" id="photo">
     <div class="seg" id="photoViews">${VIEWS.map(([v, t]) => `<button data-view="${v}">${t}</button>`).join('')}</div>
@@ -55,7 +63,7 @@ ui.innerHTML = `
   <button class="build" id="buildBtn" aria-label="Build">${icon('build')}</button>
   <button class="plant" id="plantBtn"><i class="leaf"></i><span>Plant</span></button>
   <div class="scrim" id="scrim"></div>
-  <section class="sheet" id="sheet" aria-live="polite"></section>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" tabindex="-1"></section>
   <div class="shot" id="shot"></div>
   <div class="splash" id="splash">
     <div class="splash__kicker">A forest that grows from how you feel</div>
@@ -63,14 +71,15 @@ ui.innerHTML = `
     <p id="loadText">Opening the sky</p>
     <div class="splash__bar"><i id="loadBar"></i></div>
     <button id="begin" hidden>${isNew ? 'Step into the clearing' : 'Return to your grove'}</button>
-  </div>`;
+  </div>
+  <div class="lost" id="lost" hidden><h2>The picture was interrupted</h2><p>Your forest is saved.</p><button class="cta" id="lostGo">Continue</button></div>`;
 
 let toastTimer = 0;
 const queue: string[] = [];
 function toast(text: string, now = false) {
   const el = $('#toast');
   if (!now && el.classList.contains('is-on')) {
-    queue.push(text);
+    if (queue.length < 5 && !queue.includes(text)) queue.push(text);
     return;
   }
   el.textContent = text;
@@ -92,6 +101,8 @@ function refresh() {
   const v = world.visiting;
   ui.classList.toggle('is-visiting', !!v);
   if (v) $('#visitText').textContent = title(v.grove);
+  const t = today(save, world.grown);
+  $('#dots').innerHTML = t.ids.map((d) => `<i class="${t.done.includes(d) ? 'is-on' : ''}"></i>`).join('');
   friends.publish(save);
   const coach = $('#coach');
   const text = COACH[Math.min(save.tutorial, COACH.length - 1)];
@@ -132,6 +143,19 @@ function met(id: string) {
   else pendingArrivals.push(id);
 }
 const pendingArrivals: string[] = [];
+function did(d: Deed) {
+  const r = deed(save, d, world.grown);
+  if (r === 'none') return;
+  buzz(r === 'all' ? 'good' : 'soft');
+  toast(r === 'all' ? 'That was all three for today. A sky lantern is waiting for you.' : `Today: ${wishText(d).toLowerCase()}. Done.`);
+  refresh();
+}
+const WONDER = { rainbow: 'Turn your back to the sun. There is a rainbow.', star: 'A shooting star.', aurora: 'Look up. The northern lights are out.' };
+function wonder(id: keyof typeof WONDER) {
+  if (id === 'star' && save.sky.includes(id)) return;
+  toast(WONDER[id]);
+  if (!world.visiting && !save.sky.includes(id)) save.sky.push(id);
+}
 
 // ------------------------------------------------------------------ sheets
 const sheet = $('#sheet');
@@ -143,11 +167,13 @@ function openSheet(html: string) {
   sheet.classList.add('is-on');
   scrim.classList.add('is-on');
   sheet.scrollTop = 0;
+  sheet.focus({ preventScroll: true });
   world.setMove(0, 0);
 }
 function closeSheet() {
   sheet.classList.remove('is-on');
   scrim.classList.remove('is-on');
+  for (const u of urls.splice(0)) URL.revokeObjectURL(u);
   (document.activeElement as HTMLElement | null)?.blur();
 }
 scrim.addEventListener('click', () => {
@@ -178,14 +204,16 @@ function plantSheet() {
       btn.textContent = `Plant a ${def.tree.toLowerCase()}`;
       btn.style.setProperty('--c', def.css);
       audio.ui('click');
-      navigator.vibrate?.(6);
+      buzz();
     }),
   );
   btn.addEventListener('click', () => {
     if (!picked) return;
     const note = (sheet.querySelector('#note') as HTMLInputElement).value;
     closeSheet();
-    if (world.plant(picked, note) && save.trees.length === 1) {
+    const ok = world.plant(picked, note);
+    if (ok) did('plant');
+    if (ok && save.trees.length === 1) {
       toast('Planted just ahead of you. It takes about five minutes to grow, and keeps growing while you are away.');
     }
   });
@@ -202,9 +230,11 @@ function menuSheet() {
     <div class="tiles">
       <button data-go="tour" ${save.trees.length ? '' : 'disabled'}><strong>Memory walk</strong><span>Be led past what you planted, oldest first</span></button>
       <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
+      <button data-go="guide"><strong>Field guide</strong><span>${Object.keys(save.guide).length} of ${GUIDE.length} photographed, and your album</span></button>
+      <button data-go="film" ${save.trees.length > 2 ? '' : 'disabled'}><strong>Watch it grow</strong><span>${save.trees.length > 2 ? 'Your whole forest, from the first tree' : 'Needs three trees'}</span></button>
       <button data-go="year"><strong>Your year</strong><span>What you have felt, month by month</span></button>
       <button data-go="map"><strong>Your realm</strong><span>See your land from above and what to claim next</span></button>
-      <button data-go="settings"><strong>Settings</strong><span>Season, time, graphics, sound</span></button>
+      <button data-go="settings"><strong>Settings</strong><span>Season, comfort, sound, your data</span></button>
     </div>
     ${next ? `<p class="next"><strong>Next to arrive: ${next.name.replace(/^(A|The) /, (m) => m.toLowerCase())}</strong><span>${next.needs}.</span></p>` : ''}
     <h3>Who lives here</h3>
@@ -223,9 +253,11 @@ function menuSheet() {
       if (b.dataset.go === 'year') yearSheet();
       else if (b.dataset.go === 'map') realmSheet();
       else if (b.dataset.go === 'settings') settingsSheet();
+      else if (b.dataset.go === 'guide') void guideSheet();
       else {
         closeSheet();
         if (b.dataset.go === 'tour') world.startTour();
+        else if (b.dataset.go === 'film') film();
         else setPhoto(true);
       }
     }),
@@ -242,6 +274,82 @@ function menuSheet() {
       menuSheet();
     });
   });
+}
+
+// ------------------------------------------------------------------- today
+function todaySheet() {
+  const t = today(save, world.grown), night = world.env.day < 0.5, hello = world.env.hour < 5 ? 'The small hours' : world.env.hour < 12 ? 'Good morning' : world.env.hour < 17.5 ? 'Good afternoon' : 'Good evening';
+  const kin = save.kin.filter((k) => k.trust > 0);
+  openSheet(`
+    <h2>${hello}${save.nick ? `, ${esc(save.nick)}` : ''}</h2>
+    <p class="sheet__sub">Three small things for today, if you like. Miss a day and nothing is lost.</p>
+    <ul class="goals wishes">${t.ids.map((d) => `<li class="${t.done.includes(d) ? 'is-done' : ''}"><i></i><div><strong>${wishText(d)}</strong></div></li>`).join('')}</ul>
+    <div class="lamp"><div><strong>${save.lanterns} sky lantern${save.lanterns === 1 ? '' : 's'}</strong><span>${!save.lanterns ? 'Finish today’s three to earn one.' : night ? 'Send one up and the forest answers.' : 'They fly after dark.'}</span></div><button class="cta" id="release" ${save.lanterns && night && !world.visiting ? '' : 'disabled'}>Release</button></div>
+    ${kin.length ? `<h3>Animals who know you</h3><ul class="people kin">${kin.map((k) => `<li><div><strong>${esc(k.name) || { deer: 'A spotted deer', stag: 'The stag', fox: 'The fox' }[k.kind]}</strong><span>${k.trust >= 4 ? 'Trusts you, and will walk with you' : k.trust >= 2 ? 'Knows you' : 'Getting used to you'}</span></div><div class="hearts" aria-label="Trust ${Math.min(5, k.trust)} of 5">${[1, 2, 3, 4, 5].map((n) => `<i class="${k.trust >= n ? 'is-on' : ''}"></i>`).join('')}</div></li>`).join('')}</ul>` : ''}`);
+  sheet.querySelector('#release')!.addEventListener('click', () => {
+    save.lanterns--;
+    closeSheet();
+    world.release();
+    world.store();
+  });
+}
+function nameSheet(a: Animal) {
+  const kin = a.kin;
+  if (!kin) return;
+  openSheet(`
+    <h2>What will you call ${{ deer: 'this deer', stag: 'the stag', fox: 'the fox' }[kin.kind]}?</h2>
+    <input id="kinName" maxlength="16" placeholder="A name" autocomplete="off" aria-label="Name" value="${esc(kin.name)}" />
+    <button class="cta" id="kinOk">Give this name</button>`);
+  sheet.querySelector('#kinOk')!.addEventListener('click', () => {
+    const name = clean((sheet.querySelector('#kinName') as HTMLInputElement).value, 16);
+    if (!name) return;
+    kin.name = name;
+    closeSheet();
+    world.store();
+    buzz('good');
+    toast(`${name} looks up, as if it always had that name.`);
+  });
+}
+
+// ----------------------------------------------------- field guide and album
+let urls: string[] = [];
+const urlOf = (b: Blob) => {
+  const u = URL.createObjectURL(b);
+  urls.push(u);
+  return u;
+};
+async function guideSheet() {
+  const shots = await allShots().catch((): Shot[] => []), by = new Map(shots.map((q) => [q.id, q]));
+  const cell = (id: string) => {
+    const p = PAGE[id], shot = by.get(save.guide[id]), got = id in save.guide;
+    return `<button class="page ${got ? 'is-got' : ''}" data-page="${id}">${shot ? `<img src="${urlOf(shot.thumb)}" alt="" loading="lazy" />` : '<u></u>'}<strong>${got ? p.name : '?'}</strong><span>${got ? '' : p.hint}</span></button>`;
+  };
+  openSheet(`
+    <h2>Field guide</h2>
+    <p class="sheet__sub">${Object.keys(save.guide).length} of ${GUIDE.length} pages filled. Open Photo and get each one clearly in the frame.</p>
+    ${(['Animals', 'Trees', 'Sky'] as const).map((g) => `<h3>${g}</h3><div class="pages">${GUIDE.filter((p) => p.group === g).map((p) => cell(p.id)).join('')}</div>`).join('')}
+    <h3>Album</h3>
+    ${shots.length ? `<div class="album">${shots.map((q) => `<button data-shot="${q.id}" aria-label="${esc(q.caption)}, ${fmt.format(q.at)}"><img src="${urlOf(q.thumb)}" alt="" loading="lazy" /></button>`).join('')}</div>` : '<p class="sheet__sub">Pictures you take are kept here, on this device only.</p>'}
+    <div class="row"><button class="ghost" id="back">Back</button><button class="cta" id="shoot">Open the camera</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+  sheet.querySelector('#shoot')!.addEventListener('click', () => {
+    closeSheet();
+    setPhoto(true);
+  });
+  sheet.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((b) => b.addEventListener('click', () => {
+    const p = PAGE[b.dataset.page!];
+    if (!(p.id in save.guide)) return toast(`${p.hint}.`, true);
+    pageSheet(p.id, by.get(save.guide[p.id]));
+  }));
+  sheet.querySelectorAll<HTMLButtonElement>('[data-shot]').forEach((b) => b.addEventListener('click', () => {
+    const q = by.get(Number(b.dataset.shot));
+    if (q) showShot(q.blob, q.caption, q);
+  }));
+}
+function pageSheet(id: string, shot?: Shot) {
+  const p = PAGE[id];
+  openSheet(`${shot ? `<img class="plate" src="${urlOf(shot.blob)}" alt="Your picture: ${esc(p.name)}" />` : ''}<h2>${p.name}</h2><p class="sheet__sub">${p.about}</p>${shot ? `<p class="credit">Photographed ${fmt.format(shot.at)}</p>` : ''}<div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', () => void guideSheet());
 }
 
 function realmSheet() {
@@ -464,19 +572,65 @@ function settingsSheet() {
     ${pick('season', 'Season', [['auto', 'Real'], ['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn']])}
     ${pick('hemisphere', 'Hemisphere', [['north', 'North'], ['south', 'South']], 'Used when the season is set to Real.')}
     ${pick('quality', 'Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], 'Auto adjusts itself to keep the picture smooth.')}
+    ${pick('power', 'Battery', [['smooth', 'Smooth'], ['saver', 'Saver']], 'Saver draws half as many frames and runs cooler.')}
+    <h3>Comfort</h3>
+    ${pick('text', 'Text size', [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']])}
+    ${pick('motion', 'Movement', [['full', 'Full'], ['calm', 'Reduced']], 'Reduced removes the sway of walking and other motion.')}
+    ${pick('hand', 'Walking stick', [['left', 'Left side'], ['right', 'Right side']])}
+    ${pick('look', 'Look speed', [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']])}
+    ${isApp || 'vibrate' in navigator ? `<div class="set"><span>Vibration</span><div class="seg" id="buz"><button data-v="1" class="${s.buzz ? 'is-on' : ''}">On</button><button data-v="0" class="${s.buzz ? '' : 'is-on'}">Off</button></div></div>` : ''}
+    <h3>Sound</h3>
     <div class="set"><span>Sound</span><div class="seg" id="snd"><button data-v="1" class="${save.sound ? 'is-on' : ''}">On</button><button data-v="0" class="${save.sound ? '' : 'is-on'}">Off</button></div></div>
     <div class="set"><span>Music</span><div class="seg" id="mus"><button data-v="1" class="${s.music ? 'is-on' : ''}">On</button><button data-v="0" class="${s.music ? '' : 'is-on'}">Off</button></div><small>With music off you hear only the forest.</small></div>
-    <div class="row"><button class="ghost" id="back">Back</button><button class="ghost" id="resetBtn">Start over</button></div>`);
+    <h3>Your data</h3>
+    <p class="sheet__sub">Your forest, notes and pictures stay on this device. A backup file holds everything except pictures.</p>
+    <div class="row"><button class="ghost" id="backup">Save a backup</button><button class="ghost" id="restore">Open a backup</button><input type="file" id="restoreFile" accept=".json,application/json" hidden /></div>
+    <p class="sheet__tip" id="dataMsg" role="status"></p>
+    <div class="row"><button class="ghost" id="privacy">Privacy</button><button class="ghost" id="licences">Credits</button></div>
+    <div class="row"><button class="ghost" id="back">Back</button><button class="ghost" id="resetBtn">Erase everything</button></div>
+    <p class="credit">Mood Garden ${__VERSION__}</p>`);
+  sheet.querySelector('#backup')!.addEventListener('click', () => {
+    world.store();
+    void saveFile(new File([JSON.stringify(save)], `mood-garden-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' }));
+  });
+  const pickFile = sheet.querySelector('#restoreFile') as HTMLInputElement, say = sheet.querySelector('#dataMsg') as HTMLElement;
+  sheet.querySelector('#restore')!.addEventListener('click', () => pickFile.click());
+  pickFile.addEventListener('change', async () => {
+    let next: ReturnType<typeof tidy> = null;
+    try {
+      const f = pickFile.files![0];
+      if (f.size < 4e6) next = tidy(JSON.parse(await f.text()));
+    } catch {
+      /* not a backup */
+    }
+    pickFile.value = '';
+    if (!next) {
+      say.textContent = 'That file is not a Mood Garden backup.';
+      return;
+    }
+    const n = next;
+    say.innerHTML = `This backup has ${n.trees.length} trees and will replace the forest you have now. <button class="link" id="restoreGo">Replace my forest</button>`;
+    say.querySelector('#restoreGo')!.addEventListener('click', () => {
+      world.persist = false;
+      n.open = false;
+      writeSave(n);
+      location.reload();
+    });
+  });
+  sheet.querySelector('#privacy')!.addEventListener('click', privacySheet);
+  sheet.querySelector('#licences')!.addEventListener('click', creditsSheet);
   const mark = (seg: Element, b: Element) => {
     seg.querySelectorAll('button').forEach((o) => o.classList.toggle('is-on', o === b));
     audio.ui('click');
     world.applySettings();
+    dress();
   };
   sheet.querySelectorAll<HTMLElement>('.seg').forEach((seg) =>
     seg.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
       b.addEventListener('click', () => {
         if (seg.id === 'snd') save.sound = b.dataset.v === '1';
         else if (seg.id === 'mus') s.music = b.dataset.v === '1';
+        else if (seg.id === 'buz') s.buzz = b.dataset.v === '1';
         else Object.assign(s, { [seg.dataset.key!]: b.dataset.v });
         mark(seg, b);
       }),
@@ -493,8 +647,40 @@ function settingsSheet() {
     }
     world.persist = false;
     clearSave();
-    location.reload();
+    void clearShots().then(() => location.reload());
   });
+}
+
+/** Put comfort settings onto the page. */
+function dress() {
+  const s = save.settings;
+  ui.dataset.text = s.text;
+  ui.classList.toggle('is-calm', s.motion === 'calm');
+  ui.classList.toggle('is-right', s.hand === 'right');
+  setBuzz(s.buzz);
+}
+dress();
+function privacySheet() {
+  openSheet(`
+    <h2>Privacy</h2>
+    <p class="sheet__sub">Mood Garden has no account, no ads, no tracking and no analytics.</p>
+    <p class="prose">What you plant, the notes you write, your settings and your pictures are stored on this device only. ${isApp ? 'If your phone backs up its apps, they are part of that backup.' : ''}</p>
+    <p class="prose">Something leaves the device only when you choose it: when you share a picture or film, save a backup file, or send a friend your forest code. A forest code holds kinds of tree and where they stand, your buildings, glades, forest name and nickname. It never holds your notes, dates or pictures.</p>
+    ${friends.live ? '<p class="prose">On this page you can also set your forest to Open. Then the same things a forest code holds, and where you are walking, are visible to people who can open this page, until you close it.</p>' : ''}
+    <p class="prose">Erase everything, in Settings, deletes all of it for good.</p>
+    <p class="prose">Mood Garden is a place to rest and notice how you feel. It is not medical care. If you are struggling, please talk to someone you trust or a health professional.</p>
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', settingsSheet);
+}
+function creditsSheet() {
+  openSheet(`
+    <h2>Credits</h2>
+    <p class="prose">Trees, plants, stones, ground, skies and furniture are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
+    <p class="prose">Set in Cormorant Garamond by Christian Thalmann and Inter by Rasmus Andersson, both under the SIL Open Font License 1.1.</p>
+    <p class="prose">Drawn with three.js (© three.js authors) and meshoptimizer (© Arseny Kapoulkine), ${isApp ? 'and packaged with Capacitor (© Drifty Co.), ' : ''}all under the MIT License:</p>
+    <p class="credit">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', settingsSheet);
 }
 
 // ------------------------------------------------------------------- photo
@@ -513,24 +699,140 @@ $('#photoZoom').addEventListener('click', () => {
   $('#photoZoom').textContent = `${world.zoom === 1 ? 1 : world.zoom.toFixed(1)}×`;
 });
 $('#shutter').addEventListener('click', async () => {
+  const what = world.visiting ? [] : world.subjects();
   const blob = await world.capture();
   if (!blob) return;
-  navigator.vibrate?.(10);
-  const file = new File([blob], `mood-garden-${Date.now()}.jpg`, { type: 'image/jpeg' });
-  const url = URL.createObjectURL(blob);
-  const canShare = !!navigator.canShare?.({ files: [file] });
-  const box = $('#shot');
-  const saver = await host()?.use?.('downloads').catch(() => null);
-  box.innerHTML = `<img src="${url}" alt="Your picture of the grove" /><p>Press and hold the picture to save it.</p><div class="row">${canShare ? '<button class="ghost" id="share">Share</button>' : ''}${saver ? '<button class="ghost" id="saveShot">Save</button>' : ''}<button class="ghost" id="shotClose">Close</button></div>`;
+  buzz('firm');
+  audio.shutter();
+  $('#photo').classList.remove('is-flash');
+  void $('#photo').offsetWidth;
+  $('#photo').classList.add('is-flash');
+  const fresh = what.filter((w) => PAGE[w] && !(w in save.guide)), caption = what.length ? what.slice(0, 2).map((w) => PAGE[w].name).join(', ') : 'Your forest';
+  let id = -1;
+  try {
+    id = await addShot(blob, what, caption, new Set(Object.values(save.guide)));
+    for (const w of fresh) save.guide[w] = id;
+    world.store();
+  } catch {
+    toast('This picture could not be kept in your album. You can still share or save it.', true);
+  }
+  did('photo');
+  if (what.some((w) => PAGE[w].group === 'Animals')) did('animal');
+  if (fresh.length) buzz('good');
+  showShot(blob, fresh.length && id >= 0 ? `New in your field guide: ${fresh.map((w) => PAGE[w].name).join(', ')}` : caption);
+});
+/** A picture on its own, with what can be done with it. */
+function showShot(blob: Blob, caption: string, kept?: Shot) {
+  const file = new File([blob], `mood-garden-${kept?.at ?? Date.now()}.jpg`, { type: 'image/jpeg' });
+  const url = URL.createObjectURL(blob), box = $('#shot');
+  const close = () => {
+    box.classList.remove('is-on');
+    box.innerHTML = '';
+    URL.revokeObjectURL(url);
+  };
+  box.innerHTML = `<img src="${url}" alt="${esc(caption)}" /><p>${esc(caption)}</p><div class="row">${canShare(file) ? '<button class="ghost" id="share">Share</button>' : ''}<button class="ghost" id="saveShot">Save</button>${kept ? '<button class="ghost" id="dropShot">Delete</button>' : ''}<button class="ghost" id="shotClose">Close</button></div>`;
   box.classList.add('is-on');
-  box.querySelector('#share')?.addEventListener('click', () => void navigator.share({ files: [file] }).catch(() => {}));
-  box.querySelector('#saveShot')?.addEventListener('click', () => void saver!.save({ filename: file.name, data: blob }).catch(() => {}));
+  if (isApp) box.querySelector('#saveShot')!.remove(); // the share sheet already offers "Save image"
+  box.querySelector('#share')?.addEventListener('click', () => void share(file));
+  box.querySelector('#saveShot')?.addEventListener('click', () => void saveFile(file));
+  const drop = box.querySelectorAll<HTMLButtonElement>('#dropShot');
+  armed(drop, 'Tap again', () => {
+    for (const [k, v] of Object.entries(save.guide)) if (v === kept!.id) save.guide[k] = -1; // the page stays filled
+    void dropShot(kept!.id).then(() => {
+      world.store();
+      close();
+      void guideSheet();
+    });
+  });
+  box.querySelector('#shotClose')!.addEventListener('click', close);
+}
+async function saveFile(file: File) {
+  const saver = await host()?.use?.('downloads').catch(() => null);
+  if (saver) await saver.save({ filename: file.name, data: file }).catch(() => {});
+  else await give(file);
+}
+
+// ---------------------------------------------------------------- the film
+let reel: { rec: MediaRecorder; parts: Blob[]; keep: boolean } | null = null;
+function film() {
+  if (!world.startFilm()) return;
+  ui.classList.add('is-film');
+  try {
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    if (!type) return;
+    const stream = (document.getElementById('scene') as HTMLCanvasElement).captureStream(30);
+    const r = (reel = { rec: new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 9e6 }), parts: [] as Blob[], keep: true });
+    r.rec.ondataavailable = (e) => e.data.size && r.parts.push(e.data);
+    r.rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (r.keep && r.parts.length) showFilm(new Blob(r.parts, { type: type.split(';')[0] }));
+    };
+    r.rec.start(1000);
+  } catch {
+    reel = null; // watching still works where recording does not
+  }
+}
+function filmStep(q: { p: number; when: number } | null) {
+  if (q) {
+    $('#filmDate').textContent = fmt.format(q.when);
+    $('#filmBar').style.transform = `scaleX(${q.p})`;
+    return;
+  }
+  ui.classList.remove('is-film');
+  if (reel && reel.rec.state !== 'inactive') reel.rec.stop();
+  reel = null;
+}
+$('#filmStop').addEventListener('click', () => {
+  if (reel) reel.keep = false;
+  world.stopFilm();
+});
+function showFilm(blob: Blob) {
+  const file = new File([blob], `mood-garden-growing.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: blob.type }), url = URL.createObjectURL(blob), box = $('#shot');
+  box.innerHTML = `<video src="${url}" autoplay loop muted playsinline></video><p>Your forest, from the first tree</p><div class="row">${canShare(file) ? '<button class="ghost" id="share">Share</button>' : ''}${isApp ? '' : '<button class="ghost" id="saveShot">Save</button>'}<button class="ghost" id="shotClose">Close</button></div>`;
+  box.classList.add('is-on');
+  box.querySelector('#share')?.addEventListener('click', () => void share(file));
+  box.querySelector('#saveShot')?.addEventListener('click', () => void saveFile(file));
   box.querySelector('#shotClose')!.addEventListener('click', () => {
     box.classList.remove('is-on');
     box.innerHTML = '';
     URL.revokeObjectURL(url);
   });
-});
+}
+
+// --------------------------------------------------------------- breathing
+let breathing = 0;
+function breathe() {
+  const IN = 4, OUT = 6, ROUNDS = 6, ring = $('#breath .breath__ring i'), t0 = performance.now();
+  let was = '';
+  ui.classList.add('is-breath');
+  const step = () => {
+    const t = (performance.now() - t0) / 1000, k = t % (IN + OUT), round = Math.floor(t / (IN + OUT)), rising = k < IN;
+    if (round >= ROUNDS) return stopBreath(true);
+    const v = rising ? 0.5 - 0.5 * Math.cos((k / IN) * Math.PI) : 0.5 + 0.5 * Math.cos(((k - IN) / OUT) * Math.PI);
+    ring.style.transform = `scale(${0.42 + v * 0.58})`;
+    world.builds.breath = 0.55 + v * 0.75;
+    const word = rising ? 'Breathe in' : 'Breathe out';
+    if (word !== was) {
+      was = word;
+      $('#breathWord').textContent = word;
+      $('#breathLeft').textContent = round === ROUNDS - 1 ? 'Last one' : `${ROUNDS - round} breaths`;
+      audio.breath(rising, rising ? IN : OUT);
+      buzz(rising ? 'soft' : 'tick');
+    }
+    breathing = requestAnimationFrame(step);
+  };
+  breathing = requestAnimationFrame(step);
+}
+function stopBreath(done: boolean) {
+  cancelAnimationFrame(breathing);
+  world.builds.breath = 1;
+  ui.classList.remove('is-breath');
+  if (done) {
+    toast('A minute, just breathing.');
+    did('breathe');
+  }
+}
+$('#breathStop').addEventListener('click', () => stopBreath(false));
 
 function tour(step: { i: number; n: number; tree: TreeSave } | null) {
   ui.classList.toggle('is-tour', !!step);
@@ -599,7 +901,8 @@ friends.emote = (f, kind) => {
   world.flare(f.peer);
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+$('#lostGo').addEventListener('click', () => location.reload());
 let beat = performance.now();
 window.setInterval(() => {
   const now = performance.now(), v = world.visiting;
@@ -622,10 +925,12 @@ world
     ui.querySelector('.splash__bar')!.classList.add('is-done');
     $('#splash').classList.add('is-ready');
     $('#begin').hidden = false;
+    ready();
     refresh();
   })
   .catch((err) => {
     console.error(err);
+    ready();
     $('#loadText').textContent = 'The grove could not load. Check your connection and reload.';
   });
 
@@ -648,6 +953,11 @@ $('#menuBtn').addEventListener('click', () => {
 $('#plantBtn').addEventListener('click', () => {
   audio.ui('open');
   plantSheet();
+});
+$('#countPill').addEventListener('click', () => {
+  if (world.visiting) return;
+  audio.ui('open');
+  todaySheet();
 });
 $('#buildBtn').addEventListener('click', () => {
   audio.ui('open');
@@ -681,6 +991,30 @@ $('#placeNo').addEventListener('click', () => world.finishBuild(false));
 $('#placeTurn').addEventListener('click', () => world.turnBuild());
 $('#placeYes').addEventListener('click', () => world.finishBuild(true));
 
-if ('serviceWorker' in navigator && import.meta.env.MODE === 'production') {
+/** Close whatever is on top; false if there was nothing to close. */
+function back(): boolean {
+  if ($('#shot').classList.contains('is-on')) ($('#shotClose') as HTMLButtonElement).click();
+  else if (sheet.classList.contains('is-on')) closeSheet();
+  else if (ui.classList.contains('is-film')) ($('#filmStop') as HTMLButtonElement).click();
+  else if (ui.classList.contains('is-breath')) stopBreath(false);
+  else if (ui.classList.contains('is-photo')) setPhoto(false);
+  else if (ui.classList.contains('is-placing')) world.finishBuild(false);
+  else if (ui.classList.contains('is-tour')) world.stopTour();
+  else if ($('#views').classList.contains('is-on')) setViews(false);
+  else return false;
+  return true;
+}
+shell(back);
+window.addEventListener('keydown', (e) => e.key === 'Escape' && back());
+// Tell the player once if the device will not keep the forest.
+let warned = false;
+window.setInterval(() => {
+  if (saving || warned || !world.active) return;
+  warned = true;
+  toast('This device is out of space, so your forest is not being saved. Free some space, or save a backup from Settings.');
+}, 9000);
+void navigator.storage?.persist?.().catch(() => false);
+
+if (!isApp && 'serviceWorker' in navigator && import.meta.env.MODE === 'production') {
   window.addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }

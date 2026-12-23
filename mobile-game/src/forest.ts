@@ -712,6 +712,7 @@ export class Forest {
       st.slot = i;
       used.set(t.mood, i + 1);
     }
+    this.order.length = 0;
     for (const sp of this.species.values()) {
       sp.count = 0;
       if (!sp.near) continue;
@@ -732,6 +733,7 @@ export class Forest {
       sp.posH.setXYZW(sp.count, t.x, heightAt(t.x, t.z) - 0.025 * h, t.z, h);
       sp.rot.setXYZ(sp.count, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st?.wood ? st.fade : 0);
       if (st) st.far = sp.count;
+      if (t.id > 0) this.order.push([t, sp, sp.count]);
       sp.count++;
     }
     for (const sp of this.species.values()) {
@@ -753,6 +755,28 @@ export class Forest {
     for (const ps of this.kinds.values()) for (const set of ps) for (const im of set) {
       im.visible = im.count > 0;
       im.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private order: [TreeSave, Species, number][] = [];
+  /** Move planted trees to their present height without rebuilding anything (used by the growth film). */
+  resize() {
+    for (const [t, sp, i] of this.order) {
+      const h = treeHeight(t), y = heightAt(t.x, t.z) - 0.025 * h;
+      sp.posH.setXYZW(i, t.x, y, t.z, h);
+      sp.posH.needsUpdate = true;
+      const st = this.solid.get(t);
+      if (!st || !sp.near || st.slot < 0) continue;
+      sp.near.posH.setXYZW(st.slot, t.x, y, t.z, h);
+      sp.near.posH.needsUpdate = true;
+      if (st.wood) {
+        this.q.setFromEuler(this.e.set(0, t.rot, 0));
+        this.m4.compose(this.v.set(t.x, y, t.z), this.q, this.s.set(h, h, h));
+        for (const w of sp.near.wood) if (st.slot < w.instanceMatrix.count) {
+          w.setMatrixAt(st.slot, this.m4);
+          w.instanceMatrix.needsUpdate = true;
+        }
+      }
     }
   }
 

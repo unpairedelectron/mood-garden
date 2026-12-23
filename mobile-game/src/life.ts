@@ -279,6 +279,18 @@ export class Wildlife {
     this.butterflies.push({ root, left, right, target: start.clone(), vel: new THREE.Vector3(), rest: 0, seed: Math.random() * 100 });
   }
 
+  /** Small creatures the camera can find: [kind, where, size]. */
+  small(): [string, THREE.Vector3, number][] {
+    const o: [string, THREE.Vector3, number][] = [];
+    for (const b of this.butterflies) o.push(['butterflies', b.root.position, 0.16]);
+    for (const d of this.dragon) if (d.root.visible) o.push(['dragonflies', d.root.position, 0.2]);
+    for (const b of this.animals.perched()) o.push(['songbirds', b.position, 0.17]);
+    if (this.flock.visible) o.push(['flock', this.flock.position, 9]);
+    return o;
+  }
+  get glowing() {
+    return this.fireU.uShow.value > 0.5;
+  }
   dusk = false;
   /** Sitting at a fire at night brings a visitor or two, even to a young forest. */
   set fireside(on: boolean) {
