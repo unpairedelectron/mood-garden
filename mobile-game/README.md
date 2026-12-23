@@ -52,6 +52,9 @@ npm run dev
 Open the network address it prints on a phone on the same Wi-Fi. `npm run build` writes a static site to
 `dist/`; served over HTTPS it can be added to the home screen and played offline.
 
+`npm run build:hosted` writes `dist-hosted/`, the same game for hosts that only serve common web file types
+(models are packed as JSON, install files left out).
+
 URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear, breeze, mist, rain),
 `?quality=low` (low, medium, high), `?fixedres`.
 

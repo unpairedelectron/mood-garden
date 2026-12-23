@@ -218,7 +218,33 @@ export function treeHeight(t: TreeSave): number {
   return MOOD_BY_ID[t.mood].height * (0.07 + 0.93 * k) * (0.88 + ((((t.id * 37) % 100) + 100) % 100) / 100 * 0.24);
 }
 
-export const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+/**
+ * GLTFLoader normally re-fetches embedded textures through blob: URLs, which
+ * pages with a strict content policy refuse. Hiding createImageBitmap while it
+ * sets up makes it use plain <img> loading, which is allowed everywhere.
+ */
+class PlainImageGLTFLoader extends GLTFLoader {
+  /** Some hosts will not serve .glb; the "hosted" build ships each model as base64 in a .json file. */
+  async loadAsync(url: string) {
+    if (import.meta.env.MODE !== 'hosted') return super.loadAsync(url);
+    const { glb } = (await fetch(url.replace(/\.glb$/, '.glb.json')).then((r) => r.json())) as { glb: string };
+    const raw = atob(glb);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return this.parseAsync(bytes.buffer, '');
+  }
+  parse(...a: Parameters<GLTFLoader['parse']>) {
+    const g = globalThis as unknown as { createImageBitmap?: unknown };
+    const keep = g.createImageBitmap;
+    g.createImageBitmap = undefined;
+    try {
+      super.parse(...a);
+    } finally {
+      g.createImageBitmap = keep;
+    }
+  }
+}
+export const loader = new PlainImageGLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
 export class Forest {
   readonly group = new THREE.Group();
