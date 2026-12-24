@@ -12,6 +12,7 @@ import { shore } from './terrain';
 
 /** How a friend sits or lies, as sent over the air. */
 export const POSES = ['stand', 'sit', 'floor', 'sleep', 'sleep'] as const;
+const pickOne = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 export const LOGS = [0, 2.1, -2.1];
 interface Around { floor: (x: number, z: number) => number; blocks: [number, number, number][]; me: THREE.Vector3; cam: THREE.Vector3; night: number }
 interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number }
@@ -19,7 +20,7 @@ interface Shown { who: PersonId; p: Person | null; x: number; z: number; v: numb
 /** Someone out for a walk in your forest by day. */
 export interface Wanderer { p: Person; x: number; z: number; tx: number; tz: number; state: 'walk' | 'look' | 'go'; t: number; life: number; greeted: boolean; along: boolean; /** Seconds they will stand and give you their time. */ stay: number }
 /** What each person likes to have on when they visit. */
-const DRESS: Partial<Record<PersonId, Partial<Wear>>> = { elin: { neck: 'shawl', dye: 'oat' }, tobi: { head: 'phones' }, freya: { head: 'crown' }, arthur: { neck: 'scarf', dye: 'moss' }, luca: { neck: 'scarf', dye: 'rust' }, ren: { head: 'beanie', dye: 'dusk' }, amara: { face: 'glasses' }, lani: { neck: 'shawl', dye: 'dusk' } };
+const DRESS: Partial<Record<PersonId, Partial<Wear>>> = { elin: { neck: 'shawl', dye: 'oat' }, tobi: { head: 'phones' }, freya: { head: 'crown' }, arthur: { neck: 'scarf', dye: 'moss' }, luca: { neck: 'scarf', dye: 'rust' }, ren: { head: 'beanie', dye: 'dusk' }, amara: { face: 'glasses' }, lani: { neck: 'shawl', dye: 'dusk' }, ingrid: { neck: 'scarf', dye: 'dusk' }, walt: { head: 'hat' }, soraya: { neck: 'shawl', dye: 'rust' }, talia: { head: 'crown' }, idris: { head: 'beanie', dye: 'moss' }, maud: { neck: 'shawl', dye: 'oat' }, anton: { face: 'glasses' }, mei: { neck: 'scarf', dye: 'oat' } };
 
 export class Company {
   readonly group = new THREE.Group();
@@ -55,7 +56,7 @@ export class Company {
     this.group.add(p.root);
   }
   /** Someone who visits, in what they like to wear. */
-  private async call(id: PersonId) {
+  async call(id: PersonId) {
     const p = await this.people.make(id);
     await this.wardrobe.dress(p, { ...BARE, ...DRESS[id] });
     return p;
@@ -65,8 +66,12 @@ export class Company {
   }
   /** Everyone sitting at the fire with you. */
   seated(): Person[] {
-    return this.guests.filter((g) => g.stage === 'sit').map((g) => g.p);
+    return [...this.guests.filter((g) => g.stage === 'sit').map((g) => g.p), ...this.extra()];
   }
+  /** People who live out beyond: at the fire you sit by, the logs they have, and who has become a friend. */
+  extra: () => Person[] = () => [];
+  held: (fire: Live) => number[] = () => [];
+  may: (id: PersonId) => boolean = () => true;
   /** One of them does as you do. */
   copy(task: 'warm') {
     const p = this.seated().find((q) => !q.doing && !q.playing);
@@ -78,7 +83,7 @@ export class Company {
     if (!w) {
       if (!welcome || a.night > 0.45 || this.calling || this.guests.length || (this.strollIn -= dt) > 0) return;
       this.calling = true;
-      const who = PEOPLE.filter((q) => q.id !== this.me_)[Math.floor(Math.random() * (PEOPLE.length - 1))];
+      const who = pickOne(PEOPLE.filter((q) => q.id !== this.me_ && this.may(q.id)));
       this.call(who.id).then((p) => {
         const base = Math.atan2(a.cam.x - a.me.x, a.cam.z - a.me.z);
         for (let i = 0; i < 16; i++) {
@@ -149,7 +154,7 @@ export class Company {
   }
   /** Logs round this fire that are taken. */
   taken(fire: Live): number[] {
-    return this.guests.filter((g) => g.fire.save === fire.save).map((g) => g.log);
+    return [...this.guests.filter((g) => g.fire.save === fire.save).map((g) => g.log), ...this.held(fire)];
   }
   get guestNames() {
     return this.guests.filter((g) => g.stage === 'sit').map((g) => g.p.def.name);
@@ -172,7 +177,7 @@ export class Company {
   }
   private async invite(fire: Live, a: Around, mine: number | null) {
     this.coming = true;
-    const others = PEOPLE.filter((p) => p.id !== this.me_).sort(() => Math.random() - 0.5).slice(0, 2);
+    const others = PEOPLE.filter((p) => p.id !== this.me_ && this.may(p.id)).sort(() => Math.random() - 0.5).slice(0, 2);
     const logs = LOGS.map((_, i) => i).filter((i) => i !== mine).slice(0, 2);
     try {
       const pair = await Promise.all(others.map((o) => this.call(o.id)));
@@ -205,7 +210,7 @@ export class Company {
   }
   fireside(dt: number, a: Around, fire: Live | null, mine: number | null, strings: boolean) {
     const near = fire && Math.hypot(fire.save.x - a.me.x, fire.save.z - a.me.z) < 10;
-    if (near && a.night > 0.6 && !this.guests.length && !this.coming && (this.wait -= dt) < 0) void this.invite(fire, a, mine);
+    if (near && fire.save.id > 0 && a.night > 0.6 && !this.guests.length && !this.coming && (this.wait -= dt) < 0) void this.invite(fire, a, mine);
     for (const g of [...this.guests]) {
       const f = g.fire.save, k = LOGS[g.log] + f.rot, sx = f.x + Math.sin(k) * 2.2, sz = f.z + Math.cos(k) * 2.2, p = g.p;
       const far = Math.hypot(f.x - a.me.x, f.z - a.me.z) > 34, day = a.night < 0.25, gone = !fire || !g.fire.root.parent;
@@ -254,6 +259,10 @@ export class Company {
       p.root.position.set(g.x, a.floor(g.x, g.z), g.z);
       p.update(dt, speed);
     }
+  }
+  /** Where to look to meet your eye. */
+  myHead(me: THREE.Vector3) {
+    return this.me ? this.me.head.getWorldPosition(this.h) : this.h.copy(me).setY(me.y + 1.5);
   }
   private v = new THREE.Vector3();
   private h = new THREE.Vector3();

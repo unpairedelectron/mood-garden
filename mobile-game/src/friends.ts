@@ -180,7 +180,7 @@ export class Friends {
       let hit = this.cache.get(p.peer);
       if (!hit || hit.code !== code) this.cache.set(p.peer, (hit = { code, grove: code ? decodeGrove(code) : null }));
       const e = Array.isArray(q.e) && typeof q.e[0] === 'string' && typeof q.e[1] === 'number' ? ([q.e[0], q.e[1]] as [string, number]) : null;
-      const f: Friend = { peer: p.peer, name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 90), z: num(q.z, 90), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
+      const f: Friend = { peer: p.peer, name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 215), z: num(q.z, 215), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
       if (e) {
         const was = this.seen.get(p.peer);
         this.seen.set(p.peer, e[1]);

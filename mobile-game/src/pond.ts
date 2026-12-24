@@ -3,12 +3,12 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { FOG_GLSL, U } from './env';
-import { POND, WORLD } from './terrain';
+import { POND, WATERS, WORLD, type Water } from './terrain';
 
 export class Pond {
   readonly mesh: Reflector;
   constructor(size: number, height: THREE.Texture, boat: { value: THREE.Vector3 }) {
-    const geo = new THREE.CircleGeometry(POND.r * 1.35, 48);
+    const geo = new THREE.CircleGeometry(1.35, 64);
     this.mesh = new Reflector(geo, {
       textureWidth: size,
       textureHeight: size,
@@ -16,10 +16,10 @@ export class Pond {
       multisample: 0,
       shader: {
         name: 'Pond',
-        uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uHeight: { value: null }, uRain: { value: 0 } },
+        uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uHeight: { value: null }, uRain: { value: 0 }, uStill: { value: 0 } },
         vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
           void main() { vUv = textureMatrix * vec4(position, 1.); vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain; uniform vec3 uBoat; uniform vec3 uSky;
+        fragmentShader: `uniform sampler2D tDiffuse, uHeight; uniform float uTime, uWind, uRain, uStill; uniform vec3 uBoat; uniform vec3 uSky;
           varying vec4 vUv; varying vec3 vW;
           ${FOG_GLSL}
           float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -46,7 +46,7 @@ export class Pond {
             vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
             vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
             vec4 uv = vUv; uv.xy += slope * uv.w * .32;
-            vec3 refl = texture2DProj(tDiffuse, uv).rgb;
+            vec3 refl = uStill > .5 ? mix(uFogColor, uSky * 1.3, .55) : texture2DProj(tDiffuse, uv).rgb;
             float fres = .03 + .97 * pow(1. - max(dot(n, V), 0.), 4.2);
             float depth = clamp(-shoreD * .28, 0., 1.);
             vec3 body = mix(vec3(.075, .08, .04), vec3(.012, .03, .028), depth) * (uSky * 1.4 + uSunColor * max(uSunDir.y, 0.) * .8);
@@ -65,8 +65,42 @@ export class Pond {
     m.transparent = true;
     m.depthWrite = false;
     this.mesh.rotation.x = -Math.PI / 2;
-    this.mesh.position.set(POND.x, POND.level, POND.z);
     this.mesh.renderOrder = 2;
+    // Waters too far off for a mirror to be told from the sky.
+    const plain = m.clone();
+    Object.assign(plain.uniforms, U, { uHeight: { value: height }, uBoat: boat, uRain: m.uniforms.uRain, uStill: { value: 1 } });
+    this.far = WATERS.map((w) => {
+      const o = new THREE.Mesh(this.mesh.geometry, plain);
+      o.rotation.x = -Math.PI / 2;
+      o.position.set(w.x, w.level, w.z);
+      o.scale.setScalar(w.r);
+      o.renderOrder = 2;
+      this.group.add(o);
+      return o;
+    });
+    this.group.add(this.mesh);
+    this.at(POND);
+  }
+  readonly group = new THREE.Group();
+  private far: THREE.Mesh[];
+  private now: Water | null = null;
+  private at(w: Water) {
+    if (w === this.now) return;
+    this.now = w;
+    this.mesh.position.set(w.x, w.level, w.z);
+    this.mesh.scale.setScalar(w.r);
+    WATERS.forEach((q, i) => (this.far[i].visible = q !== w));
+  }
+  /** The mirror follows you to whichever water you are near. */
+  follow(p: THREE.Vector3) {
+    let best = this.now!, m = Math.hypot(best.x - p.x, best.z - p.z) - best.r - 8;
+    for (const w of WATERS) {
+      const d = Math.hypot(w.x - p.x, w.z - p.z) - w.r;
+      if (d < m) [m, best] = [d, w];
+    }
+    this.at(best);
+    this.mesh.visible = m < 95;
+    this.far[WATERS.indexOf(best)].visible = !this.mesh.visible;
   }
   setRain(r: number) {
     (this.mesh.material as THREE.ShaderMaterial).uniforms.uRain.value = r;

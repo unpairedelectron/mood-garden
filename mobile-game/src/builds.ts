@@ -31,10 +31,10 @@ export const isHut = (k: BuildKind) => k === 'cabin' || k === 'round';
 const W = 2.2, D = 2.5, FLOOR = 0.3, DOOR = 0.6, PORCH = 1.5;
 const RR = 2.25; // roundhouse radius
 type Mat = 'bark' | 'cut' | 'plank' | 'floor' | 'stone' | 'thatch' | 'glass' | 'canvas' | 'plaid' | 'quilt' | 'rope';
-type Parts = Partial<Record<Mat, THREE.BufferGeometry[]>>;
+export type Parts = Partial<Record<Mat, THREE.BufferGeometry[]>>;
 
 /** Lay a texture so its grain runs along one axis, whatever face it is on. */
-function grain(g: THREE.BufferGeometry, axis: 0 | 1 | 2, scale: number) {
+export function grain(g: THREE.BufferGeometry, axis: 0 | 1 | 2, scale: number) {
   const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
   for (let i = 0; i < p.count; i++) {
     const P = [p.getX(i), p.getY(i), p.getZ(i)], N = [Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i))];
@@ -45,11 +45,11 @@ function grain(g: THREE.BufferGeometry, axis: 0 | 1 | 2, scale: number) {
   }
   return g;
 }
-const box = (w: number, h: number, d: number, x: number, y: number, z: number, axis: 0 | 1 | 2, scale: number) => grain(new THREE.BoxGeometry(w, h, d).translate(x, y, z), axis, scale);
+export const box = (w: number, h: number, d: number, x: number, y: number, z: number, axis: 0 | 1 | 2, scale: number) => grain(new THREE.BoxGeometry(w, h, d).translate(x, y, z), axis, scale);
 
 const A = new THREE.Vector3(), B = new THREE.Vector3(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 let logSeed = 1;
-function log(out: Parts, a: [number, number, number], b: [number, number, number], r: number) {
+export function log(out: Parts, a: [number, number, number], b: [number, number, number], r: number) {
   A.set(...a);
   B.set(...b);
   const len = A.distanceTo(B);
@@ -251,7 +251,7 @@ function flip2(g: THREE.BufferGeometry) {
     ix.setX(i + 1, t);
   }
 }
-const line = (a: number[], b: number[]) => new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...(a as [number, number, number])), new THREE.Vector3(...(b as [number, number, number]))), 1, 0.005, 4);
+export const line = (a: number[], b: number[]) => new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...(a as [number, number, number])), new THREE.Vector3(...(b as [number, number, number]))), 1, 0.005, 4);
 /** A plump cushion. */
 function pillow(w: number, h: number, d: number, x: number, y: number, z: number) {
   const g = new THREE.BoxGeometry(w, h, d, 10, 4, 8), p = g.attributes.position;
@@ -355,6 +355,20 @@ export class Builds {
     };
     this.geo.set('cabin', this.merge(cabin())).set('round', this.merge(roundhouse())).set('fire', this.merge(campfire())).set('tent', this.merge(tent())).set('mat', this.merge(mat()));
     await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple', 'sofa', 'pillows', 'hat', 'can', 'pot', 'hatchet', ...FINDS.map((f) => f.prop)].map(async (n) => {
+      await this.scan(n);
+    }));
+  }
+  private coming = new Map<string, Promise<void>>();
+  /** Fetch a scanned prop, once. */
+  scan(n: string, extra?: string): Promise<void> {
+    let q = this.coming.get(n);
+    if (!q) this.coming.set(n, (q = this.fetchScan(n, extra).catch((e) => {
+      this.coming.delete(n);
+      throw e;
+    })));
+    return q;
+  }
+  private async fetchScan(n: string, extra?: string) {
       const gltf = await loader.loadAsync(`${ASSETS}${n}.glb`);
       const g = new THREE.Group(), box3 = new THREE.Box3();
       gltf.scene.updateMatrixWorld(true);
@@ -362,7 +376,7 @@ export class Builds {
         const src = o as THREE.Mesh;
         if (!src.isMesh) return;
         const old = src.material as THREE.MeshStandardMaterial, glass = /glass/.test(old.name);
-        const mat = glass ? this.pane : natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap, color: n === 'pillows' ? 0xa8998a : 0xffffff }), { key: 'camp' });
+        const mat = glass ? this.pane : natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap, color: n === 'pillows' ? 0xa8998a : 0xffffff, side: old.side }), extra ? { key: `camp-${n}`, color: extra } : { key: 'camp' });
         const me = new THREE.Mesh(unpack(src), mat);
         me.castShadow = me.receiveShadow = !glass;
         me.geometry.computeBoundingBox();
@@ -373,7 +387,16 @@ export class Builds {
       // The scanned bench is a tall one; bring it down to sitting height.
       for (const o of g.children) (o as THREE.Mesh).geometry.translate(-c.x, -box3.min.y, -c.z).scale(1, n === 'bench' ? 0.74 : 1, 1);
       this.scans.set(n, g);
-    }));
+  }
+  /** Joinery made on the spot, from the same timber, thatch and cloth as the huts. */
+  assemble(p: Parts): THREE.Group {
+    const g = new THREE.Group(), m = this.merge(p);
+    for (const k of Object.keys(m) as Mat[]) {
+      const o = new THREE.Mesh(m[k]!, this.mats[k]);
+      o.castShadow = o.receiveShadow = k !== 'glass';
+      g.add(o);
+    }
+    return g;
   }
   private merge(p: Parts) {
     const o: Partial<Record<Mat, THREE.BufferGeometry>> = {};
@@ -513,7 +536,7 @@ export class Builds {
       this.list.push(live);
     }
   }
-  private puffs(n: number, pos: THREE.Vector3, on: { value: number }, kind: number) {
+  puffs(n: number, pos: THREE.Vector3, on: { value: number }, kind: number) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     g.setAttribute('aS', new THREE.BufferAttribute(Float32Array.from({ length: n * 4 }, Math.random), 4));

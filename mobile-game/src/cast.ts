@@ -1,7 +1,8 @@
 // Who you can be.
 
-export type PersonId = 'mira' | 'elin' | 'noor' | 'freya' | 'lani' | 'amara' | 'kian' | 'rowan' | 'tobi' | 'luca' | 'arthur' | 'ren';
-export interface PersonDef { id: PersonId; name: string; about: string; build: 'f' | 'm' }
+export type PersonId = 'mira' | 'elin' | 'noor' | 'freya' | 'lani' | 'amara' | 'kian' | 'rowan' | 'tobi' | 'luca' | 'arthur' | 'ren'
+  | 'ingrid' | 'soraya' | 'mei' | 'talia' | 'maud' | 'walt' | 'idris' | 'jonah' | 'anton';
+export interface PersonDef { id: PersonId; name: string; about: string; build: 'f' | 'm'; /** Lives out beyond the forest; you can walk as them once you are friends. */ far?: string }
 export const PEOPLE: PersonDef[] = [
   { id: 'mira', name: 'Mira', about: 'Knows every path by its smell after rain', build: 'f' },
   { id: 'kian', name: 'Kian', about: 'Talks to seedlings, and swears they listen', build: 'm' },
@@ -15,6 +16,19 @@ export const PEOPLE: PersonDef[] = [
   { id: 'luca', name: 'Luca', about: 'Makes the tea too strong, and shares it', build: 'm' },
   { id: 'freya', name: 'Freya', about: 'Names the clouds as they go over', build: 'f' },
   { id: 'ren', name: 'Ren', about: 'Came for a weekend. That was spring', build: 'm' },
+  { id: 'ingrid', name: 'Ingrid', about: 'Has seen every sunrise this year but one', build: 'f', far: 'The Watchtower' },
+  { id: 'walt', name: 'Walt', about: 'Knows all his hens by their opinions', build: 'm', far: 'Linden Farm' },
+  { id: 'soraya', name: 'Soraya', about: 'Came to measure the stones, stayed to listen', build: 'f', far: 'The Singing Stones' },
+  { id: 'jonah', name: 'Jonah', about: 'Never plays a song the same way once', build: 'm', far: 'Lantern Camp' },
+  { id: 'talia', name: 'Talia', about: 'Can sleep anywhere, and has', build: 'f', far: 'Lantern Camp' },
+  { id: 'idris', name: 'Idris', about: 'Is on good terms with the whole lake', build: 'm', far: 'Long Lake' },
+  { id: 'maud', name: 'Maud', about: 'Went for a short soak eleven years ago', build: 'f', far: 'Warm Springs' },
+  { id: 'anton', name: 'Anton', about: 'Mends clocks, slowly', build: 'm', far: 'Silver Falls' },
+  { id: 'mei', name: 'Mei', about: 'Reads the wishes, and keeps them to herself', build: 'f', far: 'Grandmother Tree' },
 ];
+/** Talks it takes to become friends. */
+export const FRIENDS = 4;
+/** Whom you may walk as: the twelve who live near, and everyone further out who has become a friend. */
+export const mayBe = (id: PersonId, bonds: Record<string, number>) => !PERSON[id].far || (bonds[id] ?? 0) >= FRIENDS;
 export const PERSON = Object.fromEntries(PEOPLE.map((p) => [p.id, p])) as Record<PersonId, PersonDef>;
 export const isPerson = (v: unknown): v is PersonId => typeof v === 'string' && Object.hasOwn(PERSON, v);

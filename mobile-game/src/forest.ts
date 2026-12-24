@@ -9,7 +9,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { FOG_GLSL, U, natural } from './env';
 import { MOODS, MOOD_BY_ID, type MoodDef, type MoodId } from './moods';
 import type { TreeSave } from './state';
-import { HILL, POND, WORLD, heightAt, shore } from './terrain';
+import { PLACES, POSTS, SECRETS, offTrail } from './places';
+import { HILL, LAKE, POND, POOL, SPRING, WORLD, heightAt, shore } from './terrain';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/`;
 
@@ -189,7 +190,7 @@ interface Species {
 }
 interface Prop { kind: string; v: number; x: number; z: number; s: number; yaw: number; tilt: number; sink: number }
 
-const CAP = 320;
+const CAP = 640;
 const rnd = (seed: number) => {
   let a = seed >>> 0;
   return () => {
@@ -222,6 +223,7 @@ const meshes = (root: THREE.Object3D) => {
   return out;
 };
 export function treeHeight(t: TreeSave): number {
+  if (t.growth > 2) return MOOD_BY_ID[t.mood].height * t.growth; // the very old one
   const g = Math.min(1.25, t.growth);
   const k = g < 1 ? 1 - Math.pow(1 - g, 1.6) : g;
   return MOOD_BY_ID[t.mood].height * (0.07 + 0.93 * k) * (0.88 + ((((t.id * 37) % 100) + 100) % 100) / 100 * 0.24);
@@ -498,6 +500,9 @@ export class Forest {
         float patchy = .5 + .5 * sin(wxz.x * .21 + 1.3 * sin(wxz.y * .17)) * sin(wxz.y * .19 + 2.);
         float k = (1. - smoothstep(HALF * .8, HALF * .99, dd)) * smoothstep(.35, 1.3, dd);
         k *= smoothstep(.1, 1.1, hd.g) * (1. - .92 * smoothstep(.15, .7, mk.g)) * (1. - .6 * smoothstep(.3, .95, mk.r));
+        // Nothing takes root on bare rock.
+        const float E = 1. / ${WORLD.toFixed(1)};
+        k *= 1. - smoothstep(.55, 1.1, length(vec2(texture2D(uHeight, huv + vec2(E, 0.)).r, texture2D(uHeight, huv + vec2(0., E)).r) - hd.r));
         float reeds = (1. - smoothstep(1.2, 3.6, hd.g)) * step(.35, ip.y * .25 + .1);
         vec3 lp = mat3(instanceMatrix) * position;
         lp.xz *= k * (1. - .3 * reeds);
@@ -594,10 +599,39 @@ export class Forest {
     // Two old trees beside the start, so the first view already has a forest to walk toward.
     plant(-9, -9, 1.1);
     plant(12, -13, 1);
-    for (let i = 0; i < 320; i++) {
-      const a = r() * 6.28, d = 80 + r() * 50;
-      plant(Math.cos(a) * d, Math.sin(a) * d, 0.75 + r() * 0.5);
+    // Then the wide forest beyond. Each stretch has its own favourite tree, and now and then a glade opens.
+    const taken = (x: number, z: number, more: number) => PLACES.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + more) || SECRETS.some((s) => Math.hypot(s.x - x, s.z - z) < 3.6) || POSTS.some((s) => Math.hypot(s.x - x, s.z - z) < 2.6);
+    for (let i = 0; i < 1750; i++) {
+      const a = r() * 6.28, d = Math.sqrt(80 * 80 + r() * (236 * 236 - 80 * 80)), x = Math.cos(a) * d, z = Math.sin(a) * d, s = r();
+      if (taken(x, z, 1.5) || offTrail(x, z) < 3 || (Math.sin(x * 0.043 + 2) * Math.sin(z * 0.051 + 0.7) > 0.72 && s < 0.85)) continue;
+      const own = ids[Math.floor((Math.sin(x * 0.017 + 1.3) + Math.sin(z * 0.021 + x * 0.006)) * 2 + 4) % ids.length], n = this.wild.length;
+      plant(x, z, 0.7 + s * 0.6);
+      if (this.wild.length > n && r() < 0.6) this.wild[n].mood = own;
     }
+    ring(1750, 88, 214, (x, z) => {
+      const k = r(), way = offTrail(x, z), big = k < 0.42;
+      if (taken(x, z, big ? 0 : -4) || way < (big ? 2.4 : 1.3)) return;
+      if (k < 0.2) add(k < 0.06 ? 'rock_07' : 'rock_moss_set_01', x, z, 0.5 + r() * 1.5, (r() - 0.5) * 0.3, 0.14);
+      else if (k < 0.23) add('tree_stump_01', x, z, 0.9 + r() * 0.5, 0, 0.03);
+      else if (k < 0.27) add('dead_tree_trunk', x, z, 0.9 + r() * 0.5, 0, 0.05);
+      else if (big) add(['shrub_02', 'shrub_03', 'shrub_04', 'searsia_lucida'][Math.floor(r() * 4)], x, z, 0.7 + r() * 0.8);
+      else if (k < 0.5) for (let i = 0; i < 9; i++) add(['celandine_01', 'dandelion_01', 'flower_gazania', 'periwinkle_plant'][Math.floor(k * 100) % 4], x + (r() + r() - 1) * 3.2, z + (r() + r() - 1) * 3.2, 0.7 + r() * 0.8);
+      else if (k < 0.6) for (let i = 0; i < 5; i++) add('fern_02', x + (r() - 0.5) * 3, z + (r() - 0.5) * 3, 0.8 + r() * 0.8);
+    });
+    // Stones and reeds round the other waters, and moss where the falls keep things wet.
+    for (const [w, n] of [[LAKE, 64], [POOL, 26], [SPRING, 26]] as const) for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.28 + r() * 0.2, d = w.r * (0.97 + r() * 0.28);
+      const x = w.x + Math.cos(a) * d, z = w.z + Math.sin(a) * d;
+      if (w === LAKE && Math.hypot(x - PLACES.find((p) => p.id === 'lake')!.x + 8, z + 6) < 5) continue;
+      add(i % 3 ? 'rock_moss_set_01' : 'fern_02', x, z, (w === LAKE ? 0.6 : 0.4) + r() * 0.8, (r() - 0.5) * 0.4, 0.2, -0.8);
+    }
+  }
+  private seat = new Map<TreeSave, [number, number, number]>();
+  /** Height of the ground at a tree, worked out once. */
+  private base(t: TreeSave): number {
+    let s = this.seat.get(t);
+    if (!s || s[0] !== t.x || s[1] !== t.z) this.seat.set(t, (s = [t.x, t.z, heightAt(t.x, t.z)]));
+    return s[2];
   }
 
   private put(p: Prop, scale: number) {
@@ -700,7 +734,7 @@ export class Forest {
         continue;
       }
       const h = treeHeight(t);
-      const y = heightAt(t.x, t.z) - 0.025 * h;
+      const y = this.base(t) - 0.025 * h;
       sp.near!.posH.setXYZW(i, t.x, y, t.z, h);
       sp.near!.rot.setXYZ(i, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st.fade);
       this.q.setFromEuler(this.e.set(0, t.rot, 0));
@@ -730,7 +764,7 @@ export class Forest {
       const sp = this.species.get(t.mood)!;
       if (sp.count >= CAP) continue;
       const h = treeHeight(t), st = this.solid.get(t);
-      sp.posH.setXYZW(sp.count, t.x, heightAt(t.x, t.z) - 0.025 * h, t.z, h);
+      sp.posH.setXYZW(sp.count, t.x, this.base(t) - 0.025 * h, t.z, h);
       sp.rot.setXYZ(sp.count, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st?.wood ? st.fade : 0);
       if (st) st.far = sp.count;
       if (t.id > 0) this.order.push([t, sp, sp.count]);
@@ -750,7 +784,7 @@ export class Forest {
       const k = s * Math.min(1, (D - d) / 5);
       if (k > 0.03) this.put(q, k);
     };
-    for (const { t, d } of all.map((t) => ({ t, d: Math.hypot(t.x - p.x, t.z - p.z) }))) if (d < BIG && t.id > 0) this.undergrowth(t, drop);
+    for (const { t, d } of all.map((t) => ({ t, d: Math.hypot(t.x - p.x, t.z - p.z) }))) if (d < BIG && (t.id > 0 || (t.id % 2 && Math.hypot(t.x, t.z) > 84))) this.undergrowth(t, drop);
     for (const q of this.props) drop(q, q.s);
     for (const ps of this.kinds.values()) for (const set of ps) for (const im of set) {
       im.visible = im.count > 0;
@@ -762,7 +796,7 @@ export class Forest {
   /** Move planted trees to their present height without rebuilding anything (used by the growth film). */
   resize() {
     for (const [t, sp, i] of this.order) {
-      const h = treeHeight(t), y = heightAt(t.x, t.z) - 0.025 * h;
+      const h = treeHeight(t), y = this.base(t) - 0.025 * h;
       sp.posH.setXYZW(i, t.x, y, t.z, h);
       sp.posH.needsUpdate = true;
       const st = this.solid.get(t);
@@ -781,10 +815,11 @@ export class Forest {
   }
 
   /** Solid things the walker and the animals go round: [x, z, radius]. */
-  obstacles(trees: TreeSave[]): [number, number, number][] {
+  obstacles(trees: TreeSave[], p?: THREE.Vector3): [number, number, number][] {
+    const by = (x: number, z: number) => x * x + z * z < 1e4 || (p !== undefined && Math.hypot(x - p.x, z - p.z) < 70);
     const o: [number, number, number][] = [];
-    for (const t of [...trees, ...this.wild]) if (Math.hypot(t.x, t.z) < 100) o.push([t.x, t.z, 0.18 + treeHeight(t) * 0.032]);
-    for (const q of this.props) if (/rock_07|stump/.test(q.kind) && !this.clear.some(([x, z, r]) => Math.hypot(q.x - x, q.z - z) < r)) o.push([q.x, q.z, q.s * 0.55]);
+    for (const t of [...trees, ...this.wild]) if (by(t.x, t.z)) o.push([t.x, t.z, 0.18 + treeHeight(t) * 0.032]);
+    for (const q of this.props) if (by(q.x, q.z) && /rock_07|stump/.test(q.kind) && !this.clear.some(([x, z, r]) => Math.hypot(q.x - x, q.z - z) < r)) o.push([q.x, q.z, q.s * 0.55]);
     return o;
   }
 

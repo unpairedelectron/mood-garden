@@ -82,7 +82,7 @@ T.pictures=async()=>{const p=await open(mk(16),false,'hour=16&sky=bow');await wa
  await p.evaluate(()=>{const w=__world,a=w.wonders.u.uAnti.value;w.yaw=w.yawT=Math.atan2(-a.x,-a.z);w.pitch=w.pitchT=.16;w.wonders.u.uBow.value=1});await click(p,'#menuBtn');await click(p,'[data-go=photo]');await wait(900);await p.evaluate(()=>{__world.post.render=__world.__draw});await click(p,'#shutter');await p.waitForSelector('#shot.is-on',{timeout:40000});await p.evaluate(()=>{__world.post.render=()=>{}});
  ok('names what is in it',await p.textContent('#shot p'));await click(p,'#shotClose');await click(p,'#photoDone');await click(p,'#menuBtn');await click(p,'[data-go=guide]');await p.waitForSelector('.page.is-got');await p.waitForSelector('.album img');ok('fills the guide',await p.evaluate(()=>__world.save.guide));
  await click(p,'[data-shot]');await click(p,'#dropShot');await click(p,'#dropShot');await wait(900);ok('can be deleted',await p.evaluate(()=>!document.querySelector('.album img')&&!!document.querySelector('.page.is-got')));};
-T.people=async()=>{const p=await open(mk(8,0,{who:''}));await p.waitForSelector('#ui.is-choosing');ok('twelve to choose from',await p.evaluate(()=>document.querySelectorAll('[data-who]').length===12&&[...document.querySelectorAll('.faces img')].length===12));
+T.people=async()=>{const p=await open(mk(8,0,{who:''}));await p.waitForSelector('#ui.is-choosing');ok('all of them to choose from',await p.evaluate(()=>document.querySelectorAll('[data-who]').length===21&&document.querySelectorAll('.faces .is-shut').length===9));
  await click(p,'[data-who=lani]');await click(p,'[data-who=ren]');await p.waitForFunction(()=>__world.company.me?.def.id==='ren'&&!document.querySelector('#choose').classList.contains('is-busy'));await p.waitForFunction(()=>__world.company.group.children.length===1);
  ok('nobody else is left standing there',true);await wait(600);ok('looks at you',await p.evaluate(()=>{const w=__world,c=w.camera.position;return Math.cos(Math.atan2(c.x-w.pos.x,c.z-w.pos.z)-w.company.me.heading)>.9}));
  await p.tap('#whoYes');await wait(1500);ok('walks as Ren, seen from behind',await p.evaluate(()=>{const w=__world;return w.save.who==='ren'&&w.company.me.root.visible&&w.dist>2&&w.dist<4}));
@@ -151,6 +151,41 @@ T.data=async()=>{const p=await open(mk(16));await click(p,'#menuBtn');await clic
  await p.evaluate(()=>{__world.save.trees.length=2;__world.store()});await p.setInputFiles('#restoreFile',{name:'b.json',mimeType:'application/json',buffer:readFileSync(f)});await wait(300);
  await Promise.all([p.waitForNavigation(),click(p,'#restoreGo')]);await p.waitForSelector('#begin:not([hidden])',{timeout:60000});ok('backup restored',await p.evaluate(()=>__world.save.trees.length===16));
  await click(p,'#begin');await p.evaluate(()=>document.querySelector('#scene').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());await wait(400);ok('lost graphics explained',await p.evaluate(()=>!document.querySelector('#lost').hidden));};
+
+// Out beyond your own land.
+const goTo=(p,x,z)=>p.evaluate(([x,z])=>{const w=__world;w.stand();w.moveTo(x,z,0);w.refresh();w.actionIn=0},[x,z]);
+const spin=(p,secs)=>p.evaluate(n=>{const w=__world;for(let i=0;i<n*20;i++){w.beyond.update(.05);w.doings.update(.05,0)}},secs);
+T.trails=async()=>{const p=await open(mk(6));
+ const r=await p.evaluate(async()=>{const w=__world,{TRAILS,PLACE}=await import('/src/places.ts'),out=[];
+  for(const t of TRAILS){const pts=t.id.includes('-')?t.pts:[[0,8],...t.pts];w.pos.set(pts[0][0],0,pts[0][1]);w.vel.set(0,0);let stuck='';
+   for(const [x,z] of pts.slice(1)){let left=2600,best=1e9,since=0;while(Math.hypot(x-w.pos.x,z-w.pos.z)>1.6&&left--){w.yaw=w.yawT=Math.atan2(w.pos.x-x,w.pos.z-z)+(since>50?Math.sin(left/40)*1.1:0);w.setMove(0,1);w.walk(.1);if(left%60===0)w.refresh();const d=Math.hypot(x-w.pos.x,z-w.pos.z);if(d<best-.05){best=d;since=0}else since++;if(since>400){stuck=`${t.id} near ${w.pos.x|0},${w.pos.z|0}`;break}}if(stuck)break}
+   if(stuck)out.push(stuck)}
+  w.setMove(0,0);return {out,n:TRAILS.length}});ok('every trail can be walked to its end',r);ok('and none is blocked',r.out.length===0&&r.n>=8);
+ ok('the land has an edge you cannot cross',await p.evaluate(()=>{const w=__world;for(let a=0;a<6.2;a+=.7){w.pos.set(Math.sin(a)*195,0,Math.cos(a)*195);w.yaw=w.yawT=a+Math.PI;w.setMove(0,1);for(let i=0;i<400;i++)w.walk(.1);if(Math.hypot(w.pos.x,w.pos.z)>216||!Number.isFinite(w.pos.x))return false}w.setMove(0,0);return true}));};
+T.wonders=async()=>{const p=await open(mk(4),false,'hour=22');const {ids,hid}=await p.evaluate(async()=>{const m=await import('/src/places.ts');return {ids:m.PLACES.map(q=>[q.id,q.x,q.z,q.r]),hid:m.SECRETS.map(q=>q.id)}});
+ const lost=[];for(const id of hid.filter(i=>i!=='deer')){
+  const at=await p.evaluate(async id=>{const m=await import('/src/places.ts'),w=__world,b=w.beyond,q=id==='gnome'?b.gnome:m.SECRET[id];w.stand();w.moveTo(q.x+8,q.z,0);w.refresh();return [q.x,q.z]},id);
+  await p.waitForFunction(id=>{__world.beyond.update(.05);return !!__world.beyond.things.get(id)?.o},id,{timeout:15000}).catch(()=>lost.push(id+' never came'));
+  const r=await p.evaluate(([id,x,z])=>{const w=__world,b=w.beyond;for(let k=0;k<64;k++){const a=k*.7854,d=.7+Math.floor(k/8)*.55,px=x+Math.sin(a)*d,pz=z+Math.cos(a)*d;w.pos.set(px,0,pz);w.vel.set(0,0);w.setMove(0,0);w.walk(.05);if(Math.hypot(w.pos.x-px,w.pos.z-pz)>.25)continue;const o=b.offers().find(a=>a.id==='b:s-'+id);if(o){w.act(o.id);return true}}return false},[id,...at]);
+  if(!r)lost.push(id+' cannot be reached');await spin(p,12);await p.evaluate(()=>{__world.stand()});
+  if(!await p.evaluate(id=>__world.home.secrets.includes(id),id))lost.push(id+' not kept')}
+ ok('every wonder can be reached and kept',lost.length?lost:hid.length);ok('none missing',lost.length===0);
+ await goTo(p,109,114);await p.waitForFunction(()=>__world.beyond.sites.find(s=>s.place.id==='stones').state==='ready');
+ await p.evaluate(async()=>{const w=__world,b=w.beyond;for(const i of [0,2,4,3,5])b.touch(i);for(let i=0;i<240;i++)b.update(.05)});await p.waitForFunction(()=>{const b=__world.beyond;for(let i=0;i<40;i++)b.update(.05);return __world.home.secrets.includes('deer')},null,{timeout:20000});ok('the right tune at night brings the white deer',true);
+ await p.evaluate(()=>__world.store());ok('all remembered',await p.evaluate(()=>JSON.parse(localStorage['moodgarden.grove.v1']).secrets.length));
+ await click(p,'#menuBtn');await click(p,'[data-go=land]');await wait(400);ok('all ticked off on the map',await p.evaluate(()=>document.querySelectorAll('.wonders .is-done').length===15));};
+T.neighbours=async()=>{const p=await open(mk(4));const {ids,who}=await p.evaluate(async()=>{const m=await import('/src/places.ts'),c=await import('/src/cast.ts');return {ids:m.PLACES.map(q=>[q.id,q.x,q.z]),who:c.PEOPLE.filter(q=>q.far).map(q=>q.id)}});
+ await click(p,'#menuBtn');await click(p,'[data-go=who]');await p.waitForSelector('#ui.is-choosing');ok('strangers cannot be chosen yet',await p.evaluate(()=>document.querySelectorAll('.faces .is-shut').length===9));
+ await p.evaluate(()=>document.querySelector('[data-who=walt]').click());await wait(300);ok('and it says where they live',await p.textContent('#toast'));ok('still yourself',await p.evaluate(()=>__world.company.me.def.id==='mira'));await click(p,'#whoYes');await wait(600);
+ const bad=[];for(const [id,x,z] of ids){await goTo(p,x+4,z+4);await p.waitForFunction(id=>{const b=__world.beyond;b.update(.05);const s=b.sites.find(s=>s.place.id===id),l=b.locals.filter(l=>Math.hypot(l.f.x-s.place.x,l.f.z-s.place.z)<s.place.r+12);return s.state==='ready'&&l.length&&l.every(l=>l.p)},id,{timeout:20000}).catch(()=>bad.push(id+' empty'));
+  await p.evaluate(async([id,x,z])=>{const w=__world,b=w.beyond;for(const l of b.locals.filter(l=>l.p&&Math.hypot(l.f.x-x,l.f.z-z)<40)){w.pos.set(l.f.x+Math.sin(l.f.yaw??0)*1.6,0,l.f.z+Math.cos(l.f.yaw??0)*1.6);w.act('b:hail');for(let i=0;i<160;i++){w.doings.update(.05,0);b.update(.05)}w.act('talk');for(let i=0;i<80;i++)w.doings.update(.05,0);w.act('say0');for(let i=0;i<260;i++)w.doings.update(.05,0);w.doings.talk=null}},[id,x,z]);
+  if(!await p.evaluate(id=>__world.home.places.includes(id),id))bad.push(id+' not found')}
+ ok('every place found, somebody home',bad.length?bad:ids.length);ok('nothing missing',!bad.length);
+ const met=await p.evaluate(()=>({folk:__world.home.folk.length,b:__world.home.bonds}));ok('met all nine and talked',met);ok('nine',met.folk===9&&who.every(id=>met.b[id]>=1));
+ ok('a parcel is carried and handed over',await p.evaluate(async()=>{const w=__world,b=w.beyond,m=await import('/src/places.ts'),q=m.PARCELS[0],H=w.home,seeds=H.seeds;H.parcel=q.from;const l=b.locals.find(l=>l.f.id===q.to);w.stand();w.moveTo(l.f.x+1.2,l.f.z+1.2,0);w.refresh();for(let i=0;i<400&&!l.p;i++){b.update(.05);await new Promise(r=>setTimeout(r,20))}l.greeted=true;const o=b.chat(l).some(a=>a.id==='b:hand');w.act('b:hand');return o&&H.parcel===''&&H.sent.includes(q.from)&&H.seeds>seeds}));
+ await p.evaluate(()=>{__world.home.bonds.walt=4;__world.stand()});await click(p,'#menuBtn');await click(p,'[data-go=who]');await p.waitForSelector('#ui.is-choosing');await p.evaluate(()=>document.querySelector('[data-who=walt]').click());await p.waitForFunction(()=>__world.company.me.def.id==='walt');ok('a friend can be walked as',true);await click(p,'#whoYes');await wait(500);
+ await click(p,'#menuBtn');await click(p,'[data-go=land]');await click(p,'[data-pin=lake]');await click(p,'#pinGo');await p.waitForFunction(()=>Math.hypot(__world.pos.x+124,__world.pos.z+6)<45);ok('the map takes you there',true);ok('no planting out here',await p.textContent('#plantBtn'));
+ await click(p,'#plantBtn');await click(p,'[data-pin=home]');await click(p,'#pinGo');await p.waitForFunction(()=>Math.hypot(__world.pos.x,__world.pos.z)<20);ok('and home again',true);};
 
 const only=process.argv.slice(2).filter(a=>!a.startsWith('-'));
 const b=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});

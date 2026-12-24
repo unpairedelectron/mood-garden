@@ -1,5 +1,5 @@
 // Usage: node tools/people.mjs <Microsoft-Rocketbox checkout> [names, or "motion"]
-// Turns twelve Rocketbox people (MIT) into compact models with a calm face, and
+// Turns Rocketbox people (MIT) into compact models with a calm face, and
 // their captured motion into two shared files (one per build).
 globalThis.self = globalThis.window = globalThis;
 globalThis.document = { createElementNS: () => ({ addEventListener() {}, removeEventListener() {} }) };
@@ -29,6 +29,9 @@ const read = (p) => {
 // name, build, folder, how much of the calm expression this face needs
 const WHO = [
   ['mira', 'f', 'Adults/Female_Adult_07', 1], ['elin', 'f', 'Adults/Female_Adult_14', 1], ['noor', 'f', 'Adults/Female_Adult_06', 1], ['freya', 'f', 'Adults/Female_Adult_01', 1], ['lani', 'f', 'Adults/Female_Adult_11', 1], ['amara', 'f', 'Professions/Business_Female_01', 1],
+  // Those who live out beyond the forest.
+  ['ingrid', 'f', 'Adults/Female_Adult_04', 1], ['soraya', 'f', 'Adults/Female_Adult_09', 1], ['mei', 'f', 'Adults/Female_Adult_05', 1], ['talia', 'f', 'Adults/Female_Adult_08', 1], ['maud', 'f', 'Adults/Female_Adult_13', 1],
+  ['walt', 'm', 'Professions/Gardener_Male_01', 1.1], ['idris', 'm', 'Adults/Male_Adult_15', 1.1], ['jonah', 'm', 'Adults/Male_Adult_04', 1], ['anton', 'm', 'Adults/Male_Adult_13', 1.1],
   ['kian', 'm', 'Professions/Wood_Male_01', 1], ['rowan', 'm', 'Adults/Male_Adult_05', 1.25], ['tobi', 'm', 'Adults/Male_Adult_12', 1.1], ['luca', 'm', 'Adults/Male_Adult_02', 1], ['arthur', 'm', 'Adults/Male_Adult_03', 1.15], ['ren', 'm', 'Adults/Male_Adult_10', 1],
 ];
 // A quiet half-smile that reaches the eyes: lids a little lower, brow loose.

@@ -44,7 +44,7 @@ vec3 haze(vec3 col, vec3 wp) {
   float low = exp(-max(wp.y + .5, 0.) * .33);
   f = 1. - (1. - f) * exp(-uMist * low * d * .05 * (1. - .95 * uAerial));
   // From above, the land fades out into a ring of mist.
-  f = max(f, uAerial * smoothstep(88., 132., length(wp.xz)));
+  f = max(f, uAerial * smoothstep(190., 238., length(wp.xz)));
   float s = pow(max(dot(dir, uSunDir), 0.), 5.);
   return mix(col, hazeColor(dir) + uSunColor * s * .1, f);
 }`;

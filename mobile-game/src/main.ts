@@ -7,7 +7,9 @@ import { CLASH, DYES, DYE_CSS, FACES, HEADS, NECKS, WEAR_NAMES, tidyWear } from 
 import { AudioEngine } from './audio';
 import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
-import { PEOPLE, PERSON, type PersonId } from './cast';
+import { FRIENDS, PEOPLE, PERSON, mayBe, type PersonId } from './cast';
+import { drawMap, onMap } from './map';
+import { PARCELS, PLACE, PLACES, SECRETS, type Place, type PlaceId, type Secret } from './places';
 import { FINDS, type FindDef } from './finds';
 import { LEVELS, closed, progress } from './levels';
 import { PIECES } from './tunes';
@@ -181,7 +183,20 @@ function wonder(id: keyof typeof WONDER) {
 
 // ------------------------------------------------------------- who you are
 let picking: PersonId = 'mira', settled = true;
+/** Those who live further out can be you once they are friends. */
+function shutFaces() {
+  for (const q of PEOPLE) {
+    const b = ui.querySelector<HTMLElement>(`[data-who="${q.id}"]`)!, no = !mayBe(q.id, save.bonds);
+    b.classList.toggle('is-shut', no);
+    b.setAttribute('aria-label', no ? `${q.name}, met at ${q.far}` : q.name);
+  }
+}
 async function pick(id: PersonId) {
+  if (!mayBe(id, save.bonds)) {
+    const q = PERSON[id], n = save.bonds[id] ?? 0;
+    toast(n || save.folk.includes(id) ? `${q.name} lives at ${q.far}. Talk ${FRIENDS - n} more time${FRIENDS - n === 1 ? '' : 's'} and you are friends.` : 'Someone you have not met yet. They live out beyond the forest.', true);
+    return;
+  }
   picking = id;
   settled = false;
   const q = PERSON[id];
@@ -227,6 +242,7 @@ $('#wear').addEventListener('click', (e) => {
 });
 function chooser(wear = false) {
   wearing(wear);
+  shutFaces();
   closeSheet();
   setViews(false);
   ui.classList.add('is-choosing');
@@ -257,6 +273,15 @@ function rose() {
   box.classList.add('is-on');
   window.setTimeout(() => box.classList.remove('is-on'), 6500);
 }
+/** Out beyond: arriving somewhere, and stumbling on something. */
+function announce(over: string, name: string, says: string) {
+  const box = $('#rise');
+  box.innerHTML = `<span>${over}</span><b>${name}</b><p>${says}.</p>`;
+  box.classList.add('is-on');
+  window.setTimeout(() => box.classList.remove('is-on'), 6800);
+}
+const arrived = (p: Place) => announce(save.places.length === PLACES.length ? 'The last of the eight' : 'You have found', p.name, p.about);
+const wondered = (q: Secret) => announce(save.secrets.length === SECRETS.length ? 'The very last wonder' : `Wonder ${save.secrets.length} of ${SECRETS.length}`, q.name, q.about);
 function levelCard() {
   const q = progress(save, world.grown);
   return `<div class="level"><small>Level ${q.level + 1} of ${LEVELS.length}</small><strong>${q.name}</strong>${q.next
@@ -399,6 +424,7 @@ function menuSheet() {
     <p class="sheet__sub">${rankOf(save.glades.length)} · ${world.env.seasonName[0].toUpperCase() + world.env.seasonName.slice(1)} · ${world.env.describe()}</p>
     <div class="stats"><div><b>${save.trees.length}</b>planted</div><div><b>${save.glades.length} of 9</b>glades</div><div><b>${here.length}</b>kinds of life</div></div>
     <div class="tiles">
+      <button data-go="land" class="wide"><strong>The map</strong><span>${save.places.length} of ${PLACES.length} places found beyond your forest${save.secrets.length ? `, and ${save.secrets.length} hidden wonder${save.secrets.length === 1 ? '' : 's'}` : ''}</span></button>
       <button data-go="tour" ${save.trees.length ? '' : 'disabled'}><strong>Memory walk</strong><span>Be led past what you planted, oldest first</span></button>
       <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
       <button data-go="keeps"><strong>Keepsakes</strong><span>${save.finds.length} of ${FINDS.length} found, ready to use</span></button>
@@ -424,7 +450,8 @@ function menuSheet() {
   sheet.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
     b.addEventListener('click', () => {
       audio.ui('click');
-      if (b.dataset.go === 'year') yearSheet();
+      if (b.dataset.go === 'land') mapSheet();
+      else if (b.dataset.go === 'year') yearSheet();
       else if (b.dataset.go === 'map') realmSheet();
       else if (b.dataset.go === 'keeps') keepsakes();
       else if (b.dataset.go === 'wear') world.visiting ? toast('You can change once you are home.', true) : chooser(true);
@@ -528,6 +555,55 @@ function pageSheet(id: string, shot?: Shot) {
   const p = PAGE[id];
   openSheet(`${shot ? `<img class="plate" src="${urlOf(shot.blob)}" alt="Your picture: ${esc(p.name)}" />` : ''}<h2>${p.name}</h2><p class="sheet__sub">${p.about}</p>${shot ? `<p class="credit">Photographed ${fmt.format(shot.at)}</p>` : ''}<div class="row"><button class="ghost" id="back">Back</button></div>`);
   sheet.querySelector('#back')!.addEventListener('click', () => void guideSheet());
+}
+
+// --------------------------------------------------------------- the map
+let marked: PlaceId | 'home' | null = null;
+function mapSheet(at: PlaceId | 'home' | null = null) {
+  marked = at;
+  openSheet(`
+    <h2>The land around</h2>
+    <p class="sheet__sub">${save.places.length === PLACES.length ? 'Every place is on the map. The wonders are not.' : save.places.length ? 'Tap a place. Follow any trail to fill in the rest.' : 'Trails lead out of your forest on every side. Tap a question mark to be shown the way.'}</p>
+    <div class="map"><canvas id="mapCv" width="1400" height="1400" role="img" aria-label="Map of the land"></canvas>
+      <button data-pin="home" style="left:50%;top:51%" aria-label="Your forest"><span>${esc(save.forestName) || 'Your forest'}</span></button>
+      ${PLACES.map((p) => { const got = save.places.includes(p.id); return `<button data-pin="${p.id}" class="${got ? '' : 'is-new'}" style="left:${onMap(p.x) * 100}%;top:${onMap(p.z) * 100}%" aria-label="${got ? p.name : 'Not found yet'}"><span>${got ? p.name : ''}</span></button>`; }).join('')}
+    </div>
+    <div id="pinCard"></div>
+    <h3>Hidden wonders</h3>
+    <p class="sheet__sub">${save.secrets.length} of ${SECRETS.length} found. Nobody will point them out to you.</p>
+    <ul class="goals wonders">${[...SECRETS].sort((a, b) => Number(save.secrets.includes(b.id)) - Number(save.secrets.includes(a.id))).map((q) => { const got = save.secrets.includes(q.id); return `<li class="${got ? 'is-done' : ''}"><i></i><div><strong>${got ? q.name : 'Something hidden'}</strong><span>${got ? q.about : q.hint}.</span></div></li>`; }).join('')}</ul>
+    <h3>Who lives out there</h3>
+    <ul class="people folk">${PEOPLE.filter((q) => q.far).map((q) => { const n = Math.min(FRIENDS, save.bonds[q.id] ?? 0), met = save.folk.includes(q.id); return `<li><img class="${met ? '' : 'is-far'}" src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><div><strong>${met ? q.name : 'Someone new'}</strong><span>${!met ? 'Not met yet' : n >= FRIENDS ? `A friend. Lives at ${q.far}` : q.far}</span></div><div class="hearts" aria-label="${n} of ${FRIENDS} talks">${[1, 2, 3, 4].map((i) => `<i class="${n >= i ? 'is-on' : ''}"></i>`).join('')}</div></li>`; }).join('')}</ul>
+    <p class="credit">${save.sent.length} of ${PARCELS.length} parcels carried${save.skim ? `. Best stone: ${save.skim} skip${save.skim === 1 ? '' : 's'}` : ''}</p>
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+  const draw = () => drawMap(sheet.querySelector('#mapCv') as HTMLCanvasElement, save, { x: world.pos.x, z: world.pos.z, yaw: world.yaw });
+  draw();
+  sheet.querySelectorAll<HTMLButtonElement>('[data-pin]').forEach((b) => b.addEventListener('click', () => {
+    audio.ui('click');
+    marked = b.dataset.pin as PlaceId | 'home';
+    pinCard();
+  }));
+  pinCard();
+}
+function pinCard() {
+  const box = sheet.querySelector('#pinCard') as HTMLElement, id = marked;
+  sheet.querySelectorAll<HTMLElement>('[data-pin]').forEach((b) => b.classList.toggle('is-on', b.dataset.pin === id));
+  if (!id) return void (box.innerHTML = '');
+  const p = id === 'home' ? null : PLACE[id], got = !p || save.places.includes(p.id), d = Math.hypot((p?.x ?? 0) - world.pos.x, (p?.z ?? 4) - world.pos.z), here = d < (p ? p.r + 6 : 40), mins = Math.max(1, Math.round(d / 1.25 / 60)), led = world.beyond.goal === id;
+  box.innerHTML = `<div class="pin"><strong>${!p ? esc(save.forestName) || 'Your forest' : got ? p.name : 'Not found yet'}</strong><span>${here ? 'You are here.' : `About ${mins} minute${mins === 1 ? '' : 's'} on foot.`}${p && got ? ` ${p.todo}.` : p ? ' Somebody lives there.' : ''}</span>${here ? '' : `<div class="row"><button class="ghost" id="pinWay">${led ? 'Stop leading me' : 'Show me the way'}</button>${got ? `<button class="cta" id="pinGo">${p ? 'Be there' : 'Go home'}</button>` : ''}</div>`}</div>`;
+  box.querySelector('#pinWay')?.addEventListener('click', () => {
+    audio.ui('click');
+    world.beyond.goal = led ? null : id;
+    closeSheet();
+    if (!led) toast('The needle shows the way. Go by the trail, there are things to see.', true);
+  });
+  box.querySelector('#pinGo')?.addEventListener('click', () => {
+    audio.ui('click');
+    closeSheet();
+    world.beyond.goal = null;
+    void world.travel(p);
+  });
 }
 
 function realmSheet() {
@@ -861,7 +937,7 @@ function creditsSheet() {
   openSheet(`
     <h2>Credits</h2>
     <p class="prose">Trees, plants, stones, ground, skies, furniture, cloth and keepsakes are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
-    <p class="prose">The people are from the Microsoft Rocketbox avatar library, © 2020 Microsoft, under the MIT License below, with new expressions, colours and light.</p>
+    <p class="prose">The people, and the horse, donkey, sheep, hens, ducks and beagle, are from the Microsoft Rocketbox avatar library, © 2020 Microsoft, under the MIT License below, with new expressions, colours and light.</p>
     <p class="prose">Piano, harp, flute, cello and marimba are from VSCO 2 Community Edition by Versilian Studios, CC0. The fire was recorded by ezwa and the summer night by Lisa Redfern, both in the public domain; birds by kvgarlic, stream by gluckose and wind by felix.blume, all CC0.</p>
     <p class="prose">Set in Cormorant Garamond by Christian Thalmann and Inter by Rasmus Andersson, both under the SIL Open Font License 1.1.</p>
     <p class="prose">Drawn with three.js (© three.js authors) and meshoptimizer (© Arseny Kapoulkine), ${isApp ? 'and packaged with Capacitor (© Drifty Co.), ' : ''}all under the MIT License:</p>
@@ -1088,7 +1164,7 @@ friends.emote = (f, kind) => {
   world.flare(f.peer);
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
 $('#lostGo').addEventListener('click', () => location.reload());
 let beat = performance.now();
 window.setInterval(() => {
@@ -1097,6 +1173,12 @@ window.setInterval(() => {
   const at = v ? v.peer || 'alone' : '';
   const place = at || friends.me;
   world.friends = world.active ? friends.friends.filter((f) => f.at === place && (at !== 'alone')) : [];
+  // Out beyond your own land there is nothing to plant, but there is a map.
+  const out = Math.hypot(world.pos.x, world.pos.z) > 80;
+  if (out !== ui.classList.contains('is-out')) {
+    ui.classList.toggle('is-out', out);
+    $('#plantBtn span').textContent = out ? 'Map' : 'Plant';
+  }
   friends.pose = world.posture();
   if (world.active) friends.update((now - beat) / 1000, save, at === 'alone' ? '' : at, world.pos.x, world.pos.z);
   beat = now;
@@ -1149,7 +1231,8 @@ $('#menuBtn').addEventListener('click', () => {
 });
 $('#plantBtn').addEventListener('click', () => {
   audio.ui('open');
-  plantSheet();
+  if (ui.classList.contains('is-out')) mapSheet();
+  else plantSheet();
 });
 $('#countPill').addEventListener('click', () => {
   if (world.visiting) return;

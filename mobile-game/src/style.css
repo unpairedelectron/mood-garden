@@ -693,3 +693,23 @@ button { cursor: pointer; }
   .splash { justify-items: center; padding: 0 calc(env(safe-area-inset-right, 0px) + 5vw) 34px 58vw; background: linear-gradient(270deg, rgba(8, 12, 20, 0.88) 0%, rgba(8, 12, 20, 0.6) 34%, rgba(8, 12, 20, 0) 62%); }
   .splash h1 { font-size: min(7vw, 60px); }
 }
+
+/* ------------------------------------------------------- the land beyond */
+.tiles .wide { grid-column: 1 / -1; background: linear-gradient(100deg, rgba(243, 217, 164, .2), rgba(243, 217, 164, .05)); border-color: rgba(243, 217, 164, .35); }
+.map { position: relative; width: 100%; max-width: 560px; aspect-ratio: 1; margin: 4px auto 12px; border-radius: 10px; overflow: hidden; box-shadow: 0 10px 34px rgba(0, 0, 0, .45); }
+.map canvas { display: block; width: 100%; height: 100%; }
+.map button { position: absolute; width: 58px; height: 58px; margin: -36px 0 0 -29px; padding: 0; border: 0; border-radius: 50%; background: none; }
+.map button.is-on { box-shadow: inset 0 0 0 2px rgba(166, 48, 24, .8); }
+.map span { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); font-family: var(--serif); font-size: 15px; font-weight: 600; line-height: 1; white-space: nowrap; color: #42280f; text-shadow: 0 0 3px #ecdcb9, 0 0 3px #ecdcb9, 0 0 5px #ecdcb9; }
+.pin { display: grid; gap: 3px; margin: 0 0 8px; padding: 14px; border-radius: 16px; background: rgba(243, 217, 164, .1); }
+.pin strong { font-family: var(--serif); font-weight: 500; font-size: 22px; line-height: 1.1; }
+.pin > span { font-size: 13.5px; color: var(--muted); }
+.pin .row { margin-top: 10px; }
+.people.folk img { flex: none; width: 46px; height: 54px; object-fit: cover; border-radius: 13px; background: rgba(255, 255, 255, .08); }
+.people.folk img.is-far { filter: brightness(0) opacity(.45); }
+.faces .is-shut img { filter: grayscale(.8) brightness(.45); }
+.faces .is-shut b { opacity: .55; }
+.people.folk li { grid-template-columns: auto 1fr auto; }
+#ui.is-out .build { opacity: 0 !important; pointer-events: none !important; }
+#ui.is-out .plant .leaf { border-radius: 50%; background: radial-gradient(circle at 50% 50%, #b3361c 0 34%, transparent 36%), #d9bd84; }
+.tiles button:last-child:nth-child(even) { grid-column: 1 / -1; }

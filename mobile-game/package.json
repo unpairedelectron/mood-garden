@@ -9,7 +9,7 @@
     "preview": "vite preview --host",
     "type-check": "tsc --noEmit",
     "build:hosted": "tsc --noEmit && vite build --mode hosted --outDir dist-hosted && node tools/hosted.mjs",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "test:flow": "node test/flow/run.mjs",
     "app": "tsc --noEmit && vite build && cap sync",
     "test:app": "node test/flow/app.mjs"

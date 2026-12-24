@@ -41,6 +41,7 @@ export class AudioEngine {
   private layerTarget: Record<Layer, number> = { pad: 1, joy: 0, calm: 0, love: 0, hope: 0, courage: 0, sorrow: 0 };
   private noise!: AudioBuffer;
   private wind!: { gain: GainNode; filter: BiquadFilterNode };
+  private fall!: GainNode;
   private sea!: GainNode;
   private rain!: GainNode;
   private nextStep = 0;
@@ -160,6 +161,7 @@ export class AudioEngine {
     };
     this.wind = loop('bandpass', 420, 0.5);
     this.sea = loop('lowpass', 520, 0.3).gain;
+    this.fall = loop('bandpass', 900, 0.35).gain;
     this.rain = loop('highpass', 2400, 0.4).gain;
     this.leaves = loop('bandpass', 3200, 0.35);
     this.drops = loop('bandpass', 900, 0.5).gain;
@@ -460,7 +462,7 @@ export class AudioEngine {
 
   // --------------------------------------------------------------- ambience
   /** Per-frame world state -> ambience levels. */
-  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; fire: number; /** -1 left .. 1 right */ firePan: number; inside: boolean; /** How close the music is, 0..1. */ music: number }) {
+  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; fire: number; /** -1 left .. 1 right */ firePan: number; inside: boolean; /** How close the music is, 0..1. */ music: number; /** Falling water, 0..1. */ falls: number }) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime, R = this.loops;
@@ -486,6 +488,7 @@ export class AudioEngine {
     this.leaves.gain.gain.setTargetAtTime(w.trees * (0.004 + late * late * 0.022), t, 0.5);
     this.leaves.filter.frequency.setTargetAtTime(2400 + late * 1300, t, 0.6);
     this.sea.gain.setTargetAtTime((R.stream ? 0.4 : 1) * w.water * (0.022 + 0.012 * Math.sin(t * 1.9) * Math.sin(t * 0.7)), t, 0.3);
+    this.fall.gain.setTargetAtTime(w.falls * w.falls * (0.16 + 0.015 * Math.sin(t * 2.7)), t, 0.3);
     this.rain.gain.setTargetAtTime(w.rain * 0.045, t, 0.6);
     this.drops.gain.setTargetAtTime(w.rain * (0.03 + w.trees * 0.035), t, 0.6);
 
@@ -651,6 +654,41 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     this.tone(this.sfxBus, 'triangle', 240 + Math.random() * 90, t, 0.02, 0.09, 0.001, 0.07, { glide: 130 });
     this.noiseHit(this.sfxBus, t, 0.03, 0.06, 'bandpass', 1500 + Math.random() * 500, 900, 1.2);
+  }
+  /** A standing stone answers: a low note with a slow ring to it. */
+  sing(i: number, long = 3.4) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, m = [50, 57, 62, 64, 66, 69, 74][i % 7], f = 440 * 2 ** ((m - 69) / 12);
+    this.tone(this.reverb, 'sine', f, t, 0.5, 0.16, 0.12, long);
+    this.tone(this.reverb, 'sine', f * 2.01, t, 0.3, 0.05, 0.2, long * 0.7);
+    this.tone(this.reverb, 'triangle', f * 0.5, t, 0.4, 0.05, 0.2, long);
+    this.bell(this.reverb, m + 12, t, 0.035, long);
+  }
+  /** Small creatures and curious objects. */
+  cue(k: 'hen' | 'sheep' | 'horse' | 'quack' | 'bark' | 'phone' | 'chime' | 'tick' | 'squeak' | 'purr' | 'skip' | 'plunk' | 'hiss', v = 1) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, o = this.sfxBus, r = Math.random;
+    if (k === 'hen') for (let i = 0, d = 0; i < 2 + r() * 3; i++, d += 0.16 + r() * 0.12) this.tone(o, 'sawtooth', 420 + r() * 90, t + d, 0.03, 0.013 * v, 0.008, 0.07, { glide: 300 + r() * 60 });
+    else if (k === 'sheep') this.tone(o, 'sawtooth', 270 + r() * 60, t, 0.55, 0.016 * v, 0.06, 0.25, { vibrato: 22, glide: 235 });
+    else if (k === 'horse') for (let i = 0; i < 9; i++) this.noiseHit(o, t + i * 0.055, 0.05, 0.035 * v * (1 - i / 10), 'bandpass', 420 - i * 20, 260, 1.2);
+    else if (k === 'quack') for (let i = 0; i < 1 + r() * 3; i++) this.tone(o, 'sawtooth', 330 + r() * 40, t + i * 0.24, 0.07, 0.014 * v, 0.012, 0.08, { glide: 240 });
+    else if (k === 'bark') for (const d of [0, 0.28]) {
+      this.tone(o, 'sawtooth', 390, t + d, 0.05, 0.03 * v, 0.008, 0.1, { glide: 210 });
+      this.noiseHit(o, t + d, 0.09, 0.03 * v, 'bandpass', 900, 500, 1);
+    } else if (k === 'phone') for (let i = 0; i < 16; i++) this.bell(o, i % 2 ? 88 : 91, t + i * 0.055, 0.02 * v, 0.25);
+    else if (k === 'chime') [67, 64, 60, 55].forEach((m, i) => this.bell(this.reverb, m, t + i * 0.8, 0.09 * v, 3.2));
+    else if (k === 'tick') this.noiseHit(o, t, 0.012, 0.035 * v, 'bandpass', 2300 + r() * 300, 2000, 4);
+    else if (k === 'squeak') {
+      this.tone(o, 'triangle', 900, t, 0.07, 0.05 * v, 0.01, 0.05, { glide: 1700 });
+      this.tone(o, 'triangle', 1500, t + 0.2, 0.05, 0.03 * v, 0.01, 0.06, { glide: 850 });
+    } else if (k === 'purr') for (let i = 0; i < 64; i++) this.noiseHit(o, t + i * 0.042, 0.03, 0.035 * v * Math.sin(((i % 32) / 32) * Math.PI), 'lowpass', 190, 120, 1);
+    else if (k === 'skip') {
+      this.noiseHit(o, t, 0.05, 0.05 * v, 'bandpass', 2400, 1300, 1);
+      this.tone(o, 'sine', 700 + r() * 300, t, 0.02, 0.03 * v, 0.003, 0.05, { glide: 1200 });
+    } else if (k === 'plunk') {
+      this.noiseHit(o, t, 0.25, 0.08 * v, 'lowpass', 800, 300, 0.8);
+      this.tone(o, 'sine', 260, t + 0.03, 0.05, 0.08 * v, 0.004, 0.16, { glide: 620 });
+    } else this.noiseHit(o, t, 1.3, 0.012 * v, 'highpass', 3600, 3000, 0.4);
   }
   /** The soft click of a camera. */
   shutter() {

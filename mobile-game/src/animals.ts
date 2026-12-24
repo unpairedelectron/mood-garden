@@ -200,7 +200,7 @@ export class Animal {
     for (let i = 0; i < 12; i++) {
       const a = Math.random() * 6.28, d = lo + Math.random() * (hi - lo);
       this.target.set(around.x + Math.cos(a) * d, around.z + Math.sin(a) * d);
-      if (shore(this.target.x, this.target.y) > 1.5 && this.target.length() < 86) return;
+      if (shore(this.target.x, this.target.y) > 1.5 && this.target.length() < 205) return;
     }
   }
   /** Come in toward a fire. */
@@ -469,6 +469,21 @@ export class Animals {
     this.kits.set(k, { scene: gltf.scene, clips: new Map(gltf.animations.map((a) => [a.name, a])), scale: S.height / h });
   }
 
+  /** One of its kind on its own, for somebody else to lead. */
+  async alone(k: Beast) {
+    if (!this.kits.has(k)) await this.load(k);
+    const kit = this.kits.get(k)!, root = cloneSkinned(kit.scene), mixer = new THREE.AnimationMixer(root);
+    root.scale.setScalar(kit.scale * 1.12);
+    let now: THREE.AnimationAction | null = null;
+    const play = (n: string) => {
+      const c = kit.clips.get(n), a = c && mixer.clipAction(c);
+      if (!a || a === now) return;
+      a.reset().fadeIn(0.6).play();
+      now?.fadeOut(0.6);
+      now = a;
+    };
+    return { root, mixer, play };
+  }
   /** Put an animal in view straight away (used by screenshots and the first arrival). */
   async summon(k: Beast, x: number, z: number) {
     if (!this.kits.has(k)) await this.load(k);
@@ -493,7 +508,7 @@ export class Animals {
           const far = this.calm?.sit ? 17 : 36;
           let x = walker.x + Math.cos(a) * far, z = walker.z + Math.sin(a) * far;
           const r = Math.hypot(x, z);
-          if (r > 84) [x, z] = [(x / r) * 84, (z / r) * 84];
+          if (r > 205) [x, z] = [(x / r) * 205, (z / r) * 205];
           if (shore(x, z) > 2) {
             const b = new Animal(k, this.kits.get(k)!, x, z);
             if (this.calm?.sit) b.gather(this.calm.at);

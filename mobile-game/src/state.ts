@@ -4,6 +4,7 @@ import { MOOD_BY_ID, type MoodId } from './moods';
 import { isPerson, type PersonId } from './cast';
 import { LEVELS, settled } from './levels';
 import { mirror } from './native';
+import { isPlace, isSecret, parcelOf, type PlaceId, type SecretId } from './places';
 import { dry } from './terrain';
 import type { Deed } from './wishes';
 import { BARE, tidyWear, type Wear } from './wearing';
@@ -94,6 +95,21 @@ export interface Save {
   wear: Wear;
   /** How many talks you have had with each person. */
   bonds: Record<string, number>;
+  /** Out beyond the forest: places reached, wonders found, people greeted. */
+  places: PlaceId[];
+  secrets: SecretId[];
+  folk: PersonId[];
+  /** Whose parcel you are carrying, and whose have arrived. */
+  parcel: PersonId | '';
+  sent: PersonId[];
+  /** Most skips of one stone. */
+  skim: number;
+  /** Biscuit: 0 lost, 1 at your heel, 2 home again. */
+  dog: 0 | 1 | 2;
+  /** The days of the last chess move, ribbon tied, and gnome met. */
+  chess: string;
+  ribbon: string;
+  gnome: string;
 }
 
 export const KEY = 'moodgarden.grove.v1';
@@ -122,6 +138,7 @@ export function freshSave(): Save {
     settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true, text: 'normal', motion: calmMotion() ? 'calm' : 'full', hand: 'left', look: 'normal', buzz: true, power: 'smooth', ground: 'behind' }, log: [], paths: '',
     builds: [], glades: ['home'], forestName: '', nick: '', open: false, kin: [], day: { key: '', ids: [], done: [] }, lanterns: 1, guide: {}, sky: [],
     who: '', lived: 0, level: 0, ever: [], finds: [], heard: [], seeds: 0, chest: '', tea: 0, wear: { ...BARE }, bonds: {},
+    places: [], secrets: [], folk: [], parcel: '', sent: [], skim: 0, dog: 0, chess: '', ribbon: '', gnome: '',
   };
 }
 const calmMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -169,7 +186,7 @@ export function tidy(raw: unknown): Save | null {
   const day = (s.day ?? {}) as Record<string, unknown>;
   const held = [...new Set(['home', ...words(s.glades, 9)])];
   const level = Math.floor(num(s.level, settled(trees.length, held.length), 0, LEVELS.length - 1));
-  const [px, pz] = dry(num(s.px, f.px, -86, 86), num(s.pz, f.pz, -86, 86));
+  const [px, pz] = dry(num(s.px, f.px, -212, 212), num(s.pz, f.pz, -212, 212));
   return {
     v: 2, trees, builds, settings: settings as unknown as Settings, log, guide, px, pz, yaw: num(s.yaw, f.yaw),
     nextId: Math.max(num(s.nextId, 1, 1), 1 + Math.max(0, ...ids)), lastSeen: Math.min(Date.now(), num(s.lastSeen, Date.now(), 0)), sound: s.sound !== false,
@@ -179,6 +196,8 @@ export function tidy(raw: unknown): Save | null {
     day: { key: str(day.key, 12), ids: words(day.ids, 3) as Deed[], done: words(day.done, 3) as Deed[] }, lanterns: num(s.lanterns, 1, 0, 30),
     who: isPerson(s.who) ? s.who : '', level, lived: Math.max(LEVELS[level].mins * 60, num(s.lived, 0, 0)), ever: words(s.ever, 40) as Deed[], finds: words(s.finds, 12).filter((f): f is FindId => (FIND_IDS as readonly string[]).includes(f)), heard: words(s.heard, 20),
     seeds: Math.floor(num(s.seeds, 0, 0, 20)), chest: str(s.chest, 12), tea: num(s.tea, 0, 0), wear: tidyWear(s.wear), bonds,
+    places: words(s.places, 20).filter(isPlace), secrets: words(s.secrets, 30).filter(isSecret), folk: words(s.folk, 30).filter(isPerson), parcel: isPerson(s.parcel) && parcelOf(s.parcel) ? s.parcel : '', sent: words(s.sent, 20).filter((q): q is PersonId => isPerson(q) && !!parcelOf(q)),
+    skim: Math.floor(num(s.skim, 0, 0, 99)), dog: Math.floor(num(s.dog, 0, 0, 2)) as 0 | 1 | 2, chess: str(s.chess, 12), ribbon: str(s.ribbon, 12), gnome: str(s.gnome, 12),
   };
 }
 

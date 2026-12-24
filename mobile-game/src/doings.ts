@@ -95,6 +95,26 @@ export class Doings {
     p.speak(Math.min(4.5, secs(text) * 0.7));
   }
 
+  /** Someone who lives out there greets you, or has something to say about an errand. */
+  greet(p: Person, text: string, wave = true) {
+    const me = this.me;
+    if (!me) return;
+    this.face(p.root.position.x, p.root.position.z);
+    if (wave) {
+      me.gesture('wave', 2.6);
+      if (p.pose === 'stand') p.gesture('wave', 2.8);
+      this.w.ev.deed('talk');
+    }
+    this.later(wave ? 1.5 : 0.3, () => this.say(p, text));
+  }
+  /** Reach for something, or look at it, for a while. */
+  hold(hands: [THREE.Vector3 | null, THREE.Vector3 | null] | null, gaze: THREE.Vector3 | null, secs: number) {
+    this.hands = hands;
+    this.gaze = gaze;
+    this.busy = secs;
+    if (gaze) this.face(gaze.x, gaze.z);
+  }
+
   /** Put down whatever you are doing. */
   stop() {
     this.toast = null;
@@ -319,7 +339,7 @@ export class Doings {
   // --------------------------------------------------------------- talking
   private begin() {
     const w = this.w, me = this.me, v = w.company.wanderer, seated = w.company.seated();
-    const p = w.seat?.fire ? seated.sort((a, b) => (w.home.bonds[a.def.id] ?? 0) - (w.home.bonds[b.def.id] ?? 0))[0] : v?.p;
+    const p = w.seat?.fire ? seated.sort((a, b) => (w.home.bonds[a.def.id] ?? 0) - (w.home.bonds[b.def.id] ?? 0))[0] : (w.beyond.near(3.6)?.p ?? v?.p);
     if (!p || !me) return;
     if (v && p === v.p) v.stay = 40;
     this.face(p.root.position.x, p.root.position.z);
@@ -351,7 +371,7 @@ export class Doings {
         if (n === 4) {
           w.home.seeds = Math.min(20, w.home.seeds + 2);
           w.audio.found();
-          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. Your next trees will start half grown.`);
+          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. ${t.p.def.far ? 'They will visit your forest, and you can walk as them too' : 'Your next trees will start half grown'}.`);
         }
         w.store();
         w.actionIn = 0;
