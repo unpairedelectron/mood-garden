@@ -626,7 +626,11 @@ export class Doings {
   // ------------------------------------------------------------------- time
   update(dt: number, moving: number) {
     const w = this.w, me = this.me;
-    for (let i = this.lines.length - 1; i >= 0; i--) if ((this.lines[i].left -= dt) <= 0) this.lines.splice(i, 1);
+    // Words last as long as they take to read, and only within earshot.
+    for (let i = this.lines.length - 1; i >= 0; i--) {
+      const l = this.lines[i], q = l.p.root.position;
+      if ((l.left -= dt) <= 0 || Math.hypot(q.x - this.w.pos.x, q.z - this.w.pos.z) > 13) this.lines.splice(i, 1);
+    }
     for (const q of [...this.queue]) if ((q.left -= dt) <= 0 && this.queue.includes(q)) {
       this.queue.splice(this.queue.indexOf(q), 1);
       q.f();

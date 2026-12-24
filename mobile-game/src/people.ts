@@ -579,13 +579,40 @@ export class Person {
   }
 }
 
+/** Phones get faces at half the scan's size: the same to the eye, a quarter of the memory. */
+async function slim(root: THREE.Object3D, limit: number) {
+  const seen = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    for (const q of Array.isArray(m) ? m : m ? [m] : []) for (const v of Object.values(q)) if ((v as THREE.Texture)?.isTexture) seen.add(v as THREE.Texture);
+  });
+  for (const t of seen) {
+    const im = t.image as ImageBitmap, k = limit / Math.max(im.width, im.height);
+    if (!(k < 1)) continue;
+    try {
+      const small = await createImageBitmap(im, { resizeWidth: Math.round(im.width * k), resizeHeight: Math.round(im.height * k), resizeQuality: 'high', premultiplyAlpha: 'none', imageOrientation: t.flipY ? 'flipY' : 'from-image' });
+      t.flipY = false;
+      t.image = small;
+      t.needsUpdate = true;
+      im.close?.();
+    } catch {
+      /* keep the full size */
+    }
+  }
+}
+
 export class People {
+  /** Widest picture to keep for a face. */
+  limit = 2048;
   private files = new Map<string, Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
   private file(name: string) {
     let f = this.files.get(name);
     if (!f) {
-      f = loader.loadAsync(`${ASSETS}${name}.glb`).then((g) => {
-        if (!name.startsWith('motion')) dress(g.scene);
+      f = loader.loadAsync(`${ASSETS}${name}.glb`).then(async (g) => {
+        if (!name.startsWith('motion')) {
+          if (this.limit < 2048) await slim(g.scene, this.limit);
+          dress(g.scene);
+        }
         return g;
       });
       f.catch(() => this.files.delete(name));

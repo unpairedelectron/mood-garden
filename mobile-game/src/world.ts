@@ -220,6 +220,7 @@ export class World {
     this.ev = ev;
     const q = qs.get('quality') as Tier | null;
     this.tier = q && TIERS[q] ? q : save.settings.quality === 'auto' ? autoTier() : save.settings.quality;
+    this.company.people.limit = this.tier === 'high' ? 2048 : 1024;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     // The scene is drawn into a linear HDR buffer; tone mapping and sRGB happen in post.ts.
     this.renderer.toneMapping = THREE.NoToneMapping;

@@ -3,7 +3,7 @@
 
 import type { Save } from './state';
 
-export type Deed = 'plant' | 'photo' | 'animal' | 'sit' | 'breathe' | 'row' | 'water' | 'lookout' | 'feed' | 'sunrise' | 'night' | 'above' | 'far' | 'sleep' | 'walk' | 'talk' | 'help' | 'sneak' | 'stroke' | 'tend' | 'smell' | 'toast' | 'stars';
+export type Deed = 'beyond' | 'swing' | 'hay' | 'skim' | 'soak' | 'plant' | 'photo' | 'animal' | 'sit' | 'breathe' | 'row' | 'water' | 'lookout' | 'feed' | 'sunrise' | 'night' | 'above' | 'far' | 'sleep' | 'walk' | 'talk' | 'help' | 'sneak' | 'stroke' | 'tend' | 'smell' | 'toast' | 'stars';
 interface Wish { id: Deed; text: string; when?: (s: Save, grown: number) => boolean }
 const has = (...k: string[]) => (s: Save) => s.builds.some((b) => k.includes(b.kind));
 const WISHES: Wish[] = [
@@ -28,6 +28,11 @@ const WISHES: Wish[] = [
   { id: 'sunrise', text: 'Watch the sun come up' },
   { id: 'sit', text: 'Sit by a fire', when: has('fire') },
   { id: 'breathe', text: 'Breathe with the fire for a minute', when: has('fire') },
+  { id: 'beyond', text: 'Walk somewhere beyond your forest' },
+  { id: 'swing', text: 'Sit on the swing under Grandmother Tree', when: (s) => s.places.includes('tree') },
+  { id: 'hay', text: 'Lie down in the hay at Linden Farm', when: (s) => s.places.includes('farm') },
+  { id: 'skim', text: 'Skim a stone across Long Lake', when: (s) => s.places.includes('lake') },
+  { id: 'soak', text: 'Put your feet in the Warm Springs', when: (s) => s.places.includes('springs') },
   { id: 'sleep', text: 'Sleep till morning', when: has('cabin', 'round', 'tent') },
 ];
 const TEXT = Object.fromEntries(WISHES.map((w) => [w.id, w.text])) as Record<Deed, string>;

@@ -713,3 +713,4 @@ button { cursor: pointer; }
 #ui.is-out .build { opacity: 0 !important; pointer-events: none !important; }
 #ui.is-out .plant .leaf { border-radius: 50%; background: radial-gradient(circle at 50% 50%, #b3361c 0 34%, transparent 36%), #d9bd84; }
 .tiles button:last-child:nth-child(even) { grid-column: 1 / -1; }
+body:has(.tag--say) #rise { opacity: 0; transition: opacity .4s; }

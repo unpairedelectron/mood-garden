@@ -887,6 +887,7 @@ export class Beyond {
     } else if (id === 'swing') {
       w.rest({ kind: 'swing', x: SWING.x, z: SWING.z, face: SWING.face, top: 0.47 }, 1.15);
       w.ev.toast('Push off with your toes. She will hold you.');
+      w.ev.deed('swing');
     } else if (id === 'wish') {
       w.doings.hold([null, new THREE.Vector3(p.x + (M.x - p.x) * 0.12, p.y + 1.95, p.z + (M.z - p.z) * 0.12)], new THREE.Vector3(M.x, p.y + 6, M.z), 3.5);
       if (H.ribbon !== today()) {
@@ -907,7 +908,10 @@ export class Beyond {
       me.busyWith('offer', g);
       this.wind = { t: 0, o: g };
       if (!H.skim) w.ev.toast('Your arm swings back and forward. Let go when it is all the way out in front.');
-    } else if (id === 'throw' && this.wind) this.skim();
+    } else if (id === 'throw' && this.wind) {
+      this.skim();
+      w.ev.deed('skim');
+    }
     else if (id === 'dangle') {
       const [x, z] = onPier(PIER.len - 0.34, 0);
       w.rest({ kind: 'bench', x, z, face: Math.atan2(PIER.dx, PIER.dz), top: 0.05, out: onPier(PIER.len - 1.4, 0) }, 0.9);
@@ -916,12 +920,14 @@ export class Beyond {
       const a = Math.atan2(p.z - SPRING.z, p.x - SPRING.x), taken = Math.abs(Math.atan2(Math.sin(a - 0.25), Math.cos(a - 0.25))), [x, z] = bank(SPRING, taken < 0.32 ? 0.25 + (a > 0.25 ? 0.34 : -0.34) : a, 0.32);
       w.rest({ kind: 'bench', x, z, face: heading(x, z, SPRING.x, SPRING.z), top: 0.1, out: bank(SPRING, taken < 0.32 ? 0.25 + (a > 0.25 ? 0.34 : -0.34) : a, 1.1) }, 0.85);
       A.cue('hiss');
+      w.ev.deed('soak');
       this.later(1, () => w.ev.toast('Warm to the ankles, and then all the way up.'));
       w.ev.deed('water');
     } else if (id === 'hay') {
       const c = Math.cos(BARN.rot), s = Math.sin(BARN.rot);
       w.rest({ kind: 'lie', x: HAY.x, z: HAY.z, face: BARN.rot + 0.4, top: 0.46, out: [HAY.x + 2.4 * s + 0.6 * c, HAY.z + 2.4 * c - 0.6 * s] }, Math.PI + 0.5);
       w.ev.toast('It smells of last July.');
+      w.ev.deed('hay');
     } else if (id === 'corn') this.corn();
     else if (id === 'pet') this.pet();
     else if (id === 'heel') {
@@ -1294,6 +1300,12 @@ export class Beyond {
       this.swung += ((w.seat?.kind === 'swing' ? 1 : 0.06) - this.swung) * Math.min(1, dt * 0.35);
       this.sway(new THREE.Vector3());
     }
+    // Until you have been anywhere, the land calls now and then.
+    if (w.active && !w.visiting && !H.places.length && H.level > 0 && Math.hypot(p.x, p.z) < 76 && !w.seat && w.doings.idle && (this.lure -= dt) < 0) {
+      this.lure = 420;
+      if (night > 0.5) w.ev.toast('Small lights, far off between the trees to the south. A trail goes that way.');
+      else w.ev.toast('Listen. Falling water, a long way off to the north. A trail goes that way.');
+    }
     const duck = this.things.get('duck')?.o;
     if (duck) {
       this.swayed = Math.max(0, this.swayed - dt * 1.4);
@@ -1332,7 +1344,10 @@ export class Beyond {
     for (const s of this.sites) {
       const d = Math.hypot(s.place.x - p.x, s.place.z - p.z);
       if (s.state === 'none' && d < 105) void this.raise(s);
-      s.root.visible = d < 150;
+      if (s.root.visible !== d < 150) {
+        s.root.visible = d < 150;
+        this.stale = 3;
+      }
     }
     for (const q of SECRETS) {
       const s = q.id === 'gnome' ? this.gnome : q;
@@ -1340,7 +1355,11 @@ export class Beyond {
       const t = this.things.get(q.id)!, d = Math.hypot(s.x - p.x, s.z - p.z);
       const wanted = d < 62 || (q.id === 'dog' && H.dog === 2 && Math.hypot(G.x - p.x, G.z - p.z) < 70);
       if (!t.coming && wanted) this.bring(s).catch(() => (t.coming = false));
-      if (t.o && q.id !== 'dog') t.o.visible = d < 80 && (q.id !== 'gnome' || this.seen(s) || d < 9 || H.gnome === today());
+      if (t.o && q.id !== 'dog') {
+        const was = t.o.visible;
+        t.o.visible = d < 80 && (q.id !== 'gnome' || this.seen(s) || d < 9 || H.gnome === today());
+        if (was && !t.o.visible) this.stale = 3;
+      }
     }
     for (const l of this.locals) {
       const d = Math.hypot(l.f.x - p.x, l.f.z - p.z);
@@ -1359,12 +1378,15 @@ export class Beyond {
         w.company.group.remove(l.p.root);
         l.p = null;
         l.greeted = false;
+        this.stale = 3;
       }
     }
+    if (this.stale > 0 && --this.stale === 0) this.sweep();
     const at = placeAt(p.x, p.z);
     if (at !== this.here) {
       this.here = at;
       if (at && this.goal === at.id) this.goal = null;
+      if (at && w.active) w.ev.deed('beyond');
     }
     if (this.goal === 'home' && Math.hypot(p.x, p.z) < 40) this.goal = null;
     if (at && w.active && !H.places.includes(at.id) && Math.hypot(at.x - p.x, at.z - p.z) < at.r + 1) {
@@ -1375,6 +1397,23 @@ export class Beyond {
       w.ev.arrive(at);
       w.store();
     }
+  }
+  /** Rounds of streaming left before letting go of pictures. */
+  private lure = 75;
+  private stale = 0;
+  private held = new Set<THREE.Texture>();
+  /** Give back the memory of whatever is no longer in sight. It is all still at hand, and returns by itself when next drawn. */
+  private sweep() {
+    const now = new Set<THREE.Texture>();
+    const look = (o: THREE.Object3D, seen: boolean) => {
+      seen &&= o.visible;
+      const m = (o as THREE.Mesh).material;
+      if (m) for (const q of Array.isArray(m) ? m : [m]) for (const v of Object.values(q)) if ((v as THREE.Texture)?.isTexture && !(v as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) (seen ? now : this.held).add(v as THREE.Texture);
+      for (const c of o.children) look(c, seen);
+    };
+    look(this.w.scene, true);
+    for (const t of this.held) if (!now.has(t)) t.dispose();
+    this.held = now;
   }
   private live(l: Local, dt: number) {
     const w = this.w, q = l.p!, f = l.f, d = Math.hypot(f.x - w.pos.x, f.z - w.pos.z);
