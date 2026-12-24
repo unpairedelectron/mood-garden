@@ -5,22 +5,22 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { U, natural } from './env';
 import { loader, unpack } from './forest';
+import { FINDS } from './finds';
 import type { BuildKind, BuildSave } from './state';
 import { heightAt } from './terrain';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/build/`;
 
-export interface BuildDef { kind: BuildKind; name: string; about: string; r: number; glades: number; max: number }
-/** `glades`: how many glades you must hold first. */
+export interface BuildDef { kind: BuildKind; name: string; about: string; r: number; max: number }
 export const BUILDS: BuildDef[] = [
-  { kind: 'cabin', name: 'Log cabin', about: 'Walk in, rest till morning', r: 4.1, glades: 1, max: 5 },
-  { kind: 'fire', name: 'Campfire', about: 'Sit through the night with the animals', r: 2.7, glades: 1, max: 5 },
-  { kind: 'lantern', name: 'Lantern', about: 'Lights itself at dusk', r: 0.5, glades: 1, max: 16 },
-  { kind: 'round', name: 'Stone roundhouse', about: 'Thick walls under a thatched cone', r: 3.7, glades: 2, max: 5 },
-  { kind: 'bench', name: 'Bench', about: 'A place to look from', r: 0.8, glades: 2, max: 8 },
-  { kind: 'basket', name: 'Feeding basket', about: 'Deer come to graze around it', r: 0.7, glades: 3, max: 4 },
-  { kind: 'barrel', name: 'Rain barrel', about: 'For beside the door', r: 0.6, glades: 3, max: 8 },
-  { kind: 'table', name: 'Table', about: 'For outdoors', r: 0.8, glades: 4, max: 6 },
+  { kind: 'cabin', name: 'Log cabin', about: 'Walk in, rest till morning', r: 4.1, max: 5 },
+  { kind: 'fire', name: 'Campfire', about: 'Sit through the night with the animals', r: 2.7, max: 5 },
+  { kind: 'lantern', name: 'Lantern', about: 'Lights itself at dusk', r: 0.5, max: 16 },
+  { kind: 'round', name: 'Stone roundhouse', about: 'Thick walls under a thatched cone', r: 3.7, max: 5 },
+  { kind: 'bench', name: 'Bench', about: 'A place to look from', r: 0.8, max: 8 },
+  { kind: 'basket', name: 'Feeding basket', about: 'Deer come to graze around it', r: 0.7, max: 4 },
+  { kind: 'barrel', name: 'Rain barrel', about: 'For beside the door', r: 0.6, max: 8 },
+  { kind: 'table', name: 'Table', about: 'For outdoors', r: 0.8, max: 6 },
 ];
 export const BUILD_BY_KIND = Object.fromEntries(BUILDS.map((b) => [b.kind, b])) as Record<BuildKind, BuildDef>;
 export const isHut = (k: BuildKind) => k === 'cabin' || k === 'round';
@@ -209,7 +209,7 @@ void main() { float d = length(gl_PointCoord - .5) * 2.; float a = pow(max(1. - 
   if (uKind < .5) gl_FragColor = vec4(vec3(1., .42, .1) * a * 3., 0.); else { a *= .1; gl_FragColor = vec4((uSky * .8 + uSunColor * .22) * a, a); } }`;
 const ADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
-interface Live { save: BuildSave; root: THREE.Group; y: number; t: number; parts: { o: THREE.Object3D; stage: number; roof: boolean }[]; fire?: { pos: THREE.Vector3; on: { value: number } }; smoke?: { on: { value: number } }; lamp?: THREE.Vector3; glow?: THREE.Mesh }
+export interface Live { save: BuildSave; root: THREE.Group; y: number; t: number; parts: { o: THREE.Object3D; stage: number; roof: boolean }[]; fire?: { pos: THREE.Vector3; on: { value: number } }; smoke?: { on: { value: number } }; lamp?: THREE.Vector3; glow?: THREE.Mesh }
 
 export class Builds {
   readonly group = new THREE.Group();
@@ -257,7 +257,7 @@ export class Builds {
       stone: m('stone', stone, stoneN, [0.85, 0.83, 0.78], moss), thatch: m('thatch', thatch, thatchN, [2.4, 1.85, 1.15], moss), glass: this.pane,
     };
     this.geo.set('cabin', this.merge(cabin())).set('round', this.merge(roundhouse())).set('fire', this.merge(campfire()));
-    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple'].map(async (n) => {
+    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple', ...FINDS.map((f) => f.prop)].map(async (n) => {
       const gltf = await loader.loadAsync(`${ASSETS}${n}.glb`);
       const g = new THREE.Group(), box3 = new THREE.Box3();
       gltf.scene.updateMatrixWorld(true);
@@ -273,7 +273,8 @@ export class Builds {
         g.add(me);
       });
       const c = box3.getCenter(new THREE.Vector3());
-      for (const o of g.children) (o as THREE.Mesh).geometry.translate(-c.x, -box3.min.y, -c.z);
+      // The scanned bench is a tall one; bring it down to sitting height.
+      for (const o of g.children) (o as THREE.Mesh).geometry.translate(-c.x, -box3.min.y, -c.z).scale(1, n === 'bench' ? 0.74 : 1, 1);
       this.scans.set(n, g);
     }));
   }
@@ -312,9 +313,10 @@ export class Builds {
       add('table', 1.55, FLOOR, 0.35, Math.PI / 2);
       add('stool', 1.0, FLOOR, 0.5, 0.4, 1.5);
       add('basket', 1.65, FLOOR, -1.9);
-      add('lantern', 1.55, FLOOR + 0.53, 0.3, 0.5, 0.8);
+      add('lantern', 1.55, FLOOR + 0.53, 0.05, 0.5, 0.7);
+      add('boombox', 1.6, FLOOR + 0.53, 0.52, -Math.PI / 2, 0.58);
       add('barrel', -W + 0.35, FLOOR, D + 0.6, 0, 0.85);
-      lamp = new THREE.Vector3(1.55, FLOOR + 0.72, 0.3);
+      lamp = new THREE.Vector3(1.55, FLOOR + 0.7, 0.05);
     } else if (kind === 'round') {
       add('bed', 0, FLOOR, -1.45);
       add('stool', 1.35, FLOOR, 0.2, 1, 1.6);
@@ -400,7 +402,7 @@ export class Builds {
     const night = U.uNight.value, dark = Math.max(night, U.uWet.value * 0.4);
     this.pane.color.setRGB(0.05 + 2.3 * dark, 0.07 + 1.1 * dark, 0.1 + 0.32 * dark);
     this.pane.opacity = 0.3 + 0.5 * night;
-    let fire: Live | null = null, lamp: Live | null = null, fd = 45, ld = 40;
+    let fire: Live | null = null, lamp: Live | null = null, fd = 45, ld = this.carry ? 3 : 40;
     for (const l of this.list) {
       if (l.t < 1) {
         const was = l.t;
@@ -435,13 +437,17 @@ export class Builds {
     this.fireLight.intensity = reach * this.breath * flick * (2 + night * 10);
     if (f) U.uFire.value.set(f.pos.x, f.pos.y + 0.9, f.pos.z, reach * flick * (0.04 + night * 0.6));
     else U.uFire.value.w = 0;
-    const L = (lamp as Live | null)?.lamp;
+    const L = (lamp as Live | null)?.lamp ?? this.carry;
     if (L) this.lampLight.position.copy(L).y += 0.12;
-    this.lampLight.intensity = L ? Math.min(1, (40 - ld) / 8) * (0.8 + dark * 6.5) : 0;
+    this.lampLight.intensity = L ? Math.min(1, (40 - (lamp ? ld : 0)) / 8) * (0.8 + dark * 6.5) : 0;
+    this.fireAt = f ? f.pos : null;
     /** 0..1, how loud the nearest fire is. */
     this.fireNear = f ? Math.max(0, 1 - fd / 11) : 0;
   }
   fireNear = 0;
+  fireAt: THREE.Vector3 | null = null;
+  /** A lamp in someone's hand, or null. */
+  carry: THREE.Vector3 | null = null;
   /** Swells and sinks the fire while you breathe with it; 1 is ordinary. */
   breath = 1;
 
@@ -450,6 +456,16 @@ export class Builds {
     return this.mats[k];
   }
   // ------------------------------------------------------------- questions
+  /** From a build's own floor plan to the world. */
+  spot(l: { save: BuildSave }, a: number, b: number): [number, number] {
+    const c = Math.cos(l.save.rot), s = Math.sin(l.save.rot);
+    return [l.save.x + a * c + b * s, l.save.z - a * s + b * c];
+  }
+  /** Whether a point is indoors with a little air between it and the wall. */
+  airy(l: Live, x: number, z: number): boolean {
+    const [a, b] = this.local(l, x, z);
+    return l.save.kind === 'cabin' ? Math.abs(a) < W - 0.28 && Math.abs(b) < D - 0.28 : Math.hypot(a, b) < RR - 0.25;
+  }
   private local(l: { save: BuildSave }, x: number, z: number): [number, number] {
     const dx = x - l.save.x, dz = z - l.save.z, c = Math.cos(l.save.rot), s = Math.sin(l.save.rot);
     return [dx * c - dz * s, dx * s + dz * c];

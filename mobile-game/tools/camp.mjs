@@ -1,4 +1,4 @@
-// Usage: node tools/camp.mjs
+// Usage: node tools/camp.mjs [names]
 // Packs hut and camp furniture scans (tools/raw/<asset>) at their real size.
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
@@ -11,10 +11,15 @@ const raw = new URL('./raw/', import.meta.url).pathname, out = new URL('../publi
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 // scan, file, share of triangles to keep, texture size
+const only = process.argv.slice(2);
 for (const [asset, name, keep, px] of [
   ['wooden_lantern_01', 'lantern', 0.3, 512], ['stone_fire_pit', 'firepit', 0.6, 1024], ['vintage_day_bed', 'bed', 0.8, 1024], ['small_wooden_table_01', 'table', 0.4, 512],
   ['wooden_stool_02', 'stool', 0.15, 512], ['wine_barrel_01', 'barrel', 0.2, 512], ['painted_wooden_bench', 'bench', 1, 512], ['wicker_basket_01', 'basket', 0.12, 512], ['food_apple_01', 'apple', 0.25, 256],
+  // the hidden finds
+  ['Ukulele_01', 'ukulele', 0.5, 512], ['vintage_binocular', 'binocular', 0.2, 512], ['treasure_chest', 'chest', 0.08, 1024], ['seadogs_compass', 'compass', 0.4, 512], ['vintage_oil_lamp', 'oillamp', 0.8, 512],
+  ['tea_set_01', 'teaset', 0.15, 512], ['Rockingchair_01', 'rocker', 0.7, 1024], ['boombox', 'boombox', 0.6, 512], ['mantel_clock_01', 'clock', 0.5, 512],
 ]) {
+  if (only.length && !only.includes(name)) continue;
   const doc = await io.read(`${raw}${asset}/${asset}.gltf`);
   for (const m of doc.getRoot().listMaterials()) m.setMetallicRoughnessTexture(null).setOcclusionTexture(null).setMetallicFactor(0).setRoughnessFactor(1);
   await doc.transform(flatten(), join(), weld(), simplify({ simplifier: MeshoptSimplifier, ratio: keep, error: 0.02 }), prune());

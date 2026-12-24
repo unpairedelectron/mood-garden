@@ -6,14 +6,18 @@ import type { Animal } from './animals';
 import { AudioEngine } from './audio';
 import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
+import { PEOPLE, PERSON, type PersonId } from './cast';
+import { FINDS, type FindDef } from './finds';
+import { LEVELS, progress } from './levels';
+import { PIECES } from './tunes';
 import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './friends';
 import { GUIDE, PAGE } from './guide';
 import { buzz, canShare, give, isApp, ready, restore, setBuzz, share, shell } from './native';
 import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
 import { TREES_TO_CLAIM, nextRank, rankOf } from './realm';
-import { KEY, applyAway, clearSave, loadSave, maxTrees, saving, tidy, writeSave, type BuildKind, type Settings, type TreeSave } from './state';
+import { KEY, applyAway, clearSave, loadSave, maxTrees, saving, tidy, writeSave, type BuildKind, type FindId, type Settings, type TreeSave } from './state';
 import { World, type Action, type Label, type View } from './world';
-import { deed, today, wishText, type Deed } from './wishes';
+import { dayKey, deed, today, wishText, type Deed } from './wishes';
 
 await restore(KEY);
 const save = loadSave();
@@ -47,6 +51,10 @@ ui.innerHTML = `
   <div class="visit" id="visit"><span id="visitText"></span><button data-emote="wave">Wave</button><button data-emote="love">Love it</button><button id="goHome">Go home</button></div>
   <div class="actions" id="actions"></div>
   <div class="place" id="place"><p id="placeText"></p><div><button class="ghost" id="placeNo">Cancel</button><button class="ghost" id="placeTurn">Turn</button><button class="cta" id="placeYes">Build</button></div></div>
+  <div class="needle" id="needle"><i></i><span></span></div>
+  <div class="tune" id="tune" role="status"></div>
+  <div class="rise" id="rise" role="status"></div>
+  <div class="choose" id="choose" role="dialog" aria-label="Choose who you are"><p>Who will you be?</p><h2 id="whoName"></h2><span id="whoAbout"></span><div class="faces" id="faces">${PEOPLE.map((q) => `<button data-who="${q.id}" aria-label="${q.name}"><img src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><b>${q.name}</b></button>`).join('')}</div><button class="cta" id="whoYes">Walk as Mira</button></div>
   <div class="coach" id="coach"></div>
   <div class="caption" id="caption"></div>
   <div class="toast" id="toast"></div>
@@ -92,7 +100,7 @@ function toast(text: string, now = false) {
   }, 4600);
 }
 
-const COACH = ['Left stick to walk. Drag to look around. Pinch to rise above the trees.', 'Tap Plant and tell the grove how you feel.', ''];
+const COACH = ['Use the stick to walk. Drag to look around. Pinch to rise above the trees.', 'Tap Plant and tell the grove how you feel.', ''];
 
 function refresh() {
   const here = world.save;
@@ -102,6 +110,8 @@ function refresh() {
   ui.classList.toggle('is-visiting', !!v);
   if (v) $('#visitText').textContent = title(v.grove);
   const t = today(save, world.grown);
+  const step = progress(save, world.grown);
+  $('#countPill').style.setProperty('--p', String(step.next?.share ?? 1));
   $('#dots').innerHTML = t.ids.map((d) => `<i class="${t.done.includes(d) ? 'is-on' : ''}"></i>`).join('');
   friends.publish(save);
   const coach = $('#coach');
@@ -156,6 +166,125 @@ function wonder(id: keyof typeof WONDER) {
   toast(WONDER[id]);
   if (!world.visiting && !save.sky.includes(id)) save.sky.push(id);
 }
+
+// ------------------------------------------------------------- who you are
+let picking: PersonId = 'mira', settled = true;
+async function pick(id: PersonId) {
+  picking = id;
+  settled = false;
+  const q = PERSON[id];
+  $('#whoName').textContent = q.name;
+  $('#whoAbout').textContent = q.about + '.';
+  $('#whoYes').textContent = `Walk as ${q.name}`;
+  ui.querySelectorAll<HTMLElement>('[data-who]').forEach((b) => b.classList.toggle('is-on', b.dataset.who === id));
+  ui.querySelector(`[data-who="${id}"]`)!.scrollIntoView({ inline: 'center', block: 'nearest', behavior: save.settings.motion === 'calm' ? 'auto' : 'smooth' });
+  $('#choose').classList.add('is-busy');
+  await world.become(id);
+  if (picking !== id) return;
+  settled = true;
+  $('#choose').classList.remove('is-busy');
+}
+function chooser() {
+  closeSheet();
+  setViews(false);
+  ui.classList.add('is-choosing');
+  world.choose(true);
+  void pick(save.who || PEOPLE[Math.floor(Math.random() * 4)].id);
+}
+ui.querySelectorAll<HTMLButtonElement>('[data-who]').forEach((b) => b.addEventListener('click', () => {
+  audio.ui('click');
+  void pick(b.dataset.who as PersonId);
+}));
+$('#whoYes').addEventListener('click', () => {
+  if (!settled) return;
+  const first = !save.who;
+  save.who = picking;
+  if (!save.nick) save.nick = PERSON[picking].name;
+  ui.classList.remove('is-choosing');
+  world.choose(false);
+  world.store();
+  buzz('good');
+  refresh();
+  if (first) window.setTimeout(() => toast('Something is hidden in this clearing. Look for a glint in the grass.'), 9000);
+});
+
+// ---------------------------------------------- settling in, and keepsakes
+function rose() {
+  const l = LEVELS[save.level], box = $('#rise');
+  box.innerHTML = `<span>You have become</span><b>${l.name}</b><p>${l.says}. And a sky lantern, to mark the day.</p>`;
+  box.classList.add('is-on');
+  window.setTimeout(() => box.classList.remove('is-on'), 6500);
+}
+function levelCard() {
+  const q = progress(save, world.grown);
+  return `<div class="level"><small>Level ${q.level + 1} of ${LEVELS.length}</small><strong>${q.name}</strong>${q.next
+    ? `<div class="bar"><i style="transform:scaleX(${q.next.share})"></i></div><p>Next: ${q.next.name}. ${q.next.says}.</p><ul class="goals">${q.next.needs.map((n) => `<li class="${n.have >= n.of ? 'is-done' : ''}"><i></i><div><strong>${n.text}</strong>${n.of > 1 && n.have < n.of ? `<span>${n.have} of ${n.of}</span>` : ''}</div></li>`).join('')}</ul>`
+    : '<p>The whole forest is open to you.</p>'}</div>`;
+}
+const picture = (id: FindId) => `${import.meta.env.BASE_URL}assets/build/find-${id}.webp`;
+function found(f: FindDef) {
+  const n = save.finds.length;
+  openSheet(`<img class="keepsake" src="${picture(f.id)}" alt="" /><h2>${f.name}</h2><p class="sheet__sub">${f.about}</p><p class="credit">${n} of ${FINDS.length} keepsakes found</p><div class="row"><button class="ghost" id="later">${f.stays ? 'Leave it here' : 'Keep it for later'}</button><button class="cta" id="useNow">${f.use}</button></div>`);
+  sheet.querySelector('#later')!.addEventListener('click', () => {
+    closeSheet();
+    if (!f.stays) toast('It is with your keepsakes, in the menu.');
+  });
+  sheet.querySelector('#useNow')!.addEventListener('click', () => use(f.id));
+}
+function use(id: FindId) {
+  audio.ui('click');
+  if (id === 'clock') return clockSheet();
+  closeSheet();
+  if (id === 'spyglass') {
+    world.setView('eyes');
+    setPhoto(true);
+    world.setZoom(3.6);
+    $('#photoZoom').textContent = '3.6×';
+  } else if (id === 'chest') {
+    if (world.finds.standing('chest', world.pos.x, world.pos.z, 3)) save.chest === dayKey() ? toast('Empty for today. There will be something new tomorrow.') : world.act('chest');
+    else toast('The seed chest is waiting in Amber Glade.');
+  } else if (id === 'rocker') world.finds.standing('rocker', world.pos.x, world.pos.z, 3) ? world.act('rock') : toast('The rocking chair is out in Evening Meadow.');
+  else world.use(id);
+}
+function clockSheet() {
+  openSheet(`<h2>Set the hour</h2><p class="sheet__sub">The sky will follow.</p><div class="tiles hours">${([[5.6, 'First light'], [9, 'Morning'], [13, 'Midday'], [16.8, 'Golden hour'], [18.9, 'Dusk'], [23, 'Midnight']] as const).map(([h, t]) => `<button data-h="${h}"><strong>${t}</strong></button>`).join('')}</div>`);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-h]').forEach((b) => b.addEventListener('click', () => {
+    closeSheet();
+    audio.knock();
+    world.env.waitFor(Number(b.dataset.h));
+  }));
+}
+function keepsakes() {
+  openSheet(`
+    <h2>Keepsakes</h2>
+    <p class="sheet__sub">${save.finds.length} of ${FINDS.length} found. Every glade hides one, and shows it once the glade is yours.</p>
+    <div class="keeps">${FINDS.map((f) => {
+      const got = save.finds.includes(f.id), g = world.glades.find((q) => q.glade.id === f.glade)!;
+      return got ? `<button data-use="${f.id}"><img src="${picture(f.id)}" alt="" /><strong>${f.name}</strong><span>${f.id === 'lamp' && world.carrying ? 'Put it out' : f.id === 'compass' && world.seeking ? 'Put it away' : f.use}</span></button>` : `<div><u>?</u><strong>${g.glade.name}</strong><span>${g.held ? 'Hidden here. Look for a glint' : 'Claim this glade first'}</span></div>`;
+    }).join('')}</div>
+    <h3>Fireside tunes</h3>
+    <p class="sheet__sub">${save.heard.length ? `${save.heard.length} of ${PIECES.length} heard: ${PIECES.filter((q) => save.heard.includes(q.id)).map((q) => q.name).join(', ')}.` : 'Sit by a fire and listen. Each time it is something different.'}</p>
+    ${save.seeds ? `<p class="next"><strong>${save.seeds} old seed${save.seeds > 1 ? 's' : ''}</strong><span>Your next tree${save.seeds > 1 ? 's' : ''} will start half grown.</span></p>` : ''}
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-use]').forEach((b) => b.addEventListener('click', () => use(b.dataset.use as FindId)));
+}
+function needle(n: { angle: number; text: string } | null) {
+  const el = $('#needle');
+  el.classList.toggle('is-on', !!n);
+  if (!n) return;
+  (el.children[0] as HTMLElement).style.transform = `rotate(${n.angle}rad)`;
+  if (el.children[1].textContent !== n.text) el.children[1].textContent = n.text;
+}
+audio.onTune = (name) => {
+  const el = $('#tune');
+  el.classList.toggle('is-on', !!name);
+  if (!name) return;
+  el.textContent = name;
+  window.setTimeout(() => el.classList.remove('is-on'), 7000);
+  const id = PIECES.find((q) => q.name === name)?.id;
+  if (id && !save.heard.includes(id)) save.heard.push(id);
+};
 
 // ------------------------------------------------------------------ sheets
 const sheet = $('#sheet');
@@ -230,6 +359,8 @@ function menuSheet() {
     <div class="tiles">
       <button data-go="tour" ${save.trees.length ? '' : 'disabled'}><strong>Memory walk</strong><span>Be led past what you planted, oldest first</span></button>
       <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
+      <button data-go="keeps"><strong>Keepsakes</strong><span>${save.finds.length} of ${FINDS.length} found, ready to use</span></button>
+      <button data-go="who"><strong>${save.who ? PERSON[save.who].name : 'You'}</strong><span>Change who you walk as</span></button>
       <button data-go="guide"><strong>Field guide</strong><span>${Object.keys(save.guide).length} of ${GUIDE.length} photographed, and your album</span></button>
       <button data-go="film" ${save.trees.length > 2 ? '' : 'disabled'}><strong>Watch it grow</strong><span>${save.trees.length > 2 ? 'Your whole forest, from the first tree' : 'Needs three trees'}</span></button>
       <button data-go="year"><strong>Your year</strong><span>What you have felt, month by month</span></button>
@@ -246,12 +377,14 @@ function menuSheet() {
           return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${Math.round(t.growth * 100)}%</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
         }).join('')}</ul>`
       : '<p class="sheet__sub">Nothing planted yet. Close this and tap Plant.</p>'}
-    <p class="credit">Trees, plants, stones, ground and skies are CC0 scans and photographs from Poly Haven. Huts are built from Poly Haven textures. Deer, stag and fox are based on CC0 models by Quaternius.</p>`);
+`);
   sheet.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
     b.addEventListener('click', () => {
       audio.ui('click');
       if (b.dataset.go === 'year') yearSheet();
       else if (b.dataset.go === 'map') realmSheet();
+      else if (b.dataset.go === 'keeps') keepsakes();
+      else if (b.dataset.go === 'who') world.visiting ? toast('You can change once you are home.', true) : chooser();
       else if (b.dataset.go === 'settings') settingsSheet();
       else if (b.dataset.go === 'guide') void guideSheet();
       else {
@@ -282,7 +415,8 @@ function todaySheet() {
   const kin = save.kin.filter((k) => k.trust > 0);
   openSheet(`
     <h2>${hello}${save.nick ? `, ${esc(save.nick)}` : ''}</h2>
-    <p class="sheet__sub">Three small things for today, if you like. Miss a day and nothing is lost.</p>
+    ${levelCard()}
+    <h3>Three small things for today</h3>
     <ul class="goals wishes">${t.ids.map((d) => `<li class="${t.done.includes(d) ? 'is-done' : ''}"><i></i><div><strong>${wishText(d)}</strong></div></li>`).join('')}</ul>
     <div class="lamp"><div><strong>${save.lanterns} sky lantern${save.lanterns === 1 ? '' : 's'}</strong><span>${!save.lanterns ? 'Finish today’s three to earn one.' : night ? 'Send one up and the forest answers.' : 'They fly after dark.'}</span></div><button class="cta" id="release" ${save.lanterns && night && !world.visiting ? '' : 'disabled'}>Release</button></div>
     ${kin.length ? `<h3>Animals who know you</h3><ul class="people kin">${kin.map((k) => `<li><div><strong>${esc(k.name) || { deer: 'A spotted deer', stag: 'The stag', fox: 'The fox' }[k.kind]}</strong><span>${k.trust >= 4 ? 'Trusts you, and will walk with you' : k.trust >= 2 ? 'Knows you' : 'Getting used to you'}</span></div><div class="hearts" aria-label="Trust ${Math.min(5, k.trust)} of 5">${[1, 2, 3, 4, 5].map((n) => `<i class="${k.trust >= n ? 'is-on' : ''}"></i>`).join('')}</div></li>`).join('')}</ul>` : ''}`);
@@ -370,8 +504,9 @@ function buildSheet() {
   const mine = save.builds;
   openSheet(`
     <h2>Build</h2>
-    <p class="sheet__sub">Huts and camp can stand on any glade you hold. Claiming more glades opens the rest.</p>
-    <div class="shop">${world.shop().map((b) => `<button data-kind="${b.kind}" ${b.locked || b.full ? 'disabled' : ''}><strong>${b.name}</strong><span>${b.about}</span><small>${b.locked ? `Opens at ${b.glades} glades` : b.full ? `All ${b.max} built` : `${b.have} of ${b.max} built`}</small></button>`).join('')}</div>
+    <p class="sheet__sub">Huts and camp can stand on any glade you hold. The longer you live here, the more you can make.</p>
+    <div class="shop">${world.shop().map((b) => `<button data-kind="${b.kind}" ${b.locked || b.full ? 'disabled' : ''}><strong>${b.name}</strong><span>${b.about}</span><small>${b.locked ? `Opens at level ${b.opens + 1}, ${LEVELS[b.opens].name}` : b.full ? `${b.have} built${b.opens < save.level + 1 && save.level < LEVELS.length - 1 ? ', more later' : ''}` : `${b.have} of ${b.max} built`}</small></button>`).join('')}</div>
+    ${levelCard()}
     ${mine.length ? `<h3>Standing now</h3><ul class="journal builds">${mine.map((b) => `<li><i></i><div><strong>${BUILD_BY_KIND[b.kind].name}</strong><button class="link" data-id="${b.id}">Take down</button></div></li>`).join('')}</ul>` : ''}`);
   sheet.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -575,6 +710,7 @@ function settingsSheet() {
     ${pick('quality', 'Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], 'Auto adjusts itself to keep the picture smooth.')}
     ${pick('power', 'Battery', [['smooth', 'Smooth'], ['saver', 'Saver']], 'Saver draws half as many frames and runs cooler.')}
     <h3>Comfort</h3>
+    ${pick('ground', 'Walking view', [['behind', 'Behind me'], ['eyes', 'My eyes']])}
     ${pick('text', 'Text size', [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']])}
     ${pick('motion', 'Movement', [['full', 'Full'], ['calm', 'Reduced']], 'Reduced removes the sway of walking and other motion.')}
     ${pick('hand', 'Walking stick', [['left', 'Left side'], ['right', 'Right side']])}
@@ -633,6 +769,7 @@ function settingsSheet() {
         else if (seg.id === 'mus') s.music = b.dataset.v === '1';
         else if (seg.id === 'buz') s.buzz = b.dataset.v === '1';
         else Object.assign(s, { [seg.dataset.key!]: b.dataset.v });
+        if (seg.dataset.key === 'ground') world.ground();
         mark(seg, b);
       }),
     ),
@@ -676,7 +813,9 @@ function privacySheet() {
 function creditsSheet() {
   openSheet(`
     <h2>Credits</h2>
-    <p class="prose">Trees, plants, stones, ground, skies and furniture are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
+    <p class="prose">Trees, plants, stones, ground, skies furniture and keepsakes are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
+    <p class="prose">The people are from the Microsoft Rocketbox avatar library, © 2020 Microsoft, under the MIT License below, with new expressions, colours and light.</p>
+    <p class="prose">Piano, harp, flute, cello and marimba are from VSCO 2 Community Edition by Versilian Studios, CC0. The fire was recorded by ezwa and the summer night by Lisa Redfern, both in the public domain; birds by kvgarlic, stream by gluckose and wind by felix.blume, all CC0.</p>
     <p class="prose">Set in Cormorant Garamond by Christian Thalmann and Inter by Rasmus Andersson, both under the SIL Open Font License 1.1.</p>
     <p class="prose">Drawn with three.js (© three.js authors) and meshoptimizer (© Arseny Kapoulkine), ${isApp ? 'and packaged with Capacitor (© Drifty Co.), ' : ''}all under the MIT License:</p>
     <p class="credit">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
@@ -902,7 +1041,7 @@ friends.emote = (f, kind) => {
   world.flare(f.peer);
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
 $('#lostGo').addEventListener('click', () => location.reload());
 let beat = performance.now();
 window.setInterval(() => {
@@ -946,6 +1085,7 @@ $('#begin').addEventListener('click', () => {
   if (matured > 0) window.setTimeout(() => toast(matured === 1 ? 'A tree reached full size while you were away.' : `${matured} trees reached full size while you were away.`), 1200);
   pendingArrivals.forEach((id) => toast(ARRIVED[id]));
   void friends.start();
+  if (!save.who) chooser();
 });
 $('#menuBtn').addEventListener('click', () => {
   audio.ui('open');
@@ -981,7 +1121,7 @@ $('#drift').addEventListener('click', () => {
   audio.ui('click');
   world.drift = !world.drift;
 });
-showView('eyes');
+showView(world.view);
 $('#actions').addEventListener('click', (e) => {
   const a = actionList.find((q) => q.id === (e.target as HTMLElement).dataset.act);
   if (!a) return;
@@ -996,7 +1136,10 @@ $('#placeYes').addEventListener('click', () => world.finishBuild(true));
 function back(): boolean {
   if ($('#shot').classList.contains('is-on')) ($('#shotClose') as HTMLButtonElement).click();
   else if (sheet.classList.contains('is-on')) closeSheet();
-  else if (ui.classList.contains('is-film')) ($('#filmStop') as HTMLButtonElement).click();
+  else if (ui.classList.contains('is-choosing')) {
+    if (!save.who) return false;
+    void pick(save.who).then(() => $('#whoYes').click());
+  } else if (ui.classList.contains('is-film')) ($('#filmStop') as HTMLButtonElement).click();
   else if (ui.classList.contains('is-breath')) stopBreath(false);
   else if (ui.classList.contains('is-photo')) setPhoto(false);
   else if (ui.classList.contains('is-placing')) world.finishBuild(false);

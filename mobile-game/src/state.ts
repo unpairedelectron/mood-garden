@@ -1,6 +1,8 @@
 // Save data for the grove.
 
 import { MOOD_BY_ID, type MoodId } from './moods';
+import { isPerson, type PersonId } from './cast';
+import { LEVELS, settled } from './levels';
 import { mirror } from './native';
 import { dry } from './terrain';
 import type { Deed } from './wishes';
@@ -18,6 +20,8 @@ export interface TreeSave {
 }
 export type BuildKind = 'cabin' | 'round' | 'fire' | 'lantern' | 'bench' | 'table' | 'barrel' | 'basket';
 export interface BuildSave { id: number; kind: BuildKind; x: number; z: number; rot: number; made: number }
+export const FIND_IDS = ['lamp', 'tea', 'spyglass', 'clock', 'radio', 'compass', 'chest', 'ukulele', 'rocker'] as const;
+export type FindId = (typeof FIND_IDS)[number];
 /** An animal that has come to know you. */
 export interface Kin { kind: 'deer' | 'stag' | 'fox'; name: string; trust: number; fed: number }
 export interface Settings {
@@ -33,6 +37,8 @@ export interface Settings {
   look: 'slow' | 'normal' | 'fast';
   buzz: boolean;
   power: 'smooth' | 'saver';
+  /** How you walk about: seen from just behind, or through your own eyes. */
+  ground: 'behind' | 'eyes';
 }
 export interface Save {
   v: 2;
@@ -68,6 +74,21 @@ export interface Save {
   guide: Record<string, number>;
   /** Wonders already seen in the sky. */
   sky: string[];
+  /** Who you are here; empty until chosen. */
+  who: PersonId | '';
+  /** Seconds spent in the forest. */
+  lived: number;
+  level: number;
+  /** Everything done at least once. */
+  ever: Deed[];
+  finds: FindId[];
+  /** Fireside pieces heard to know them again. */
+  heard: string[];
+  /** Old seeds from the chest: trees that start half grown. */
+  seeds: number;
+  /** The day the chest was last opened, and when tea was last had. */
+  chest: string;
+  tea: number;
 }
 
 export const KEY = 'moodgarden.grove.v1';
@@ -93,16 +114,17 @@ function guessHemisphere(): 'north' | 'south' {
 export function freshSave(): Save {
   return {
     v: 2, trees: [], nextId: 1, px: 0, pz: 6, yaw: 0.55, lastSeen: Date.now(), sound: true, met: [], tutorial: 0,
-    settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true, text: 'normal', motion: calmMotion() ? 'calm' : 'full', hand: 'left', look: 'normal', buzz: true, power: 'smooth' }, log: [], paths: '',
+    settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true, text: 'normal', motion: calmMotion() ? 'calm' : 'full', hand: 'left', look: 'normal', buzz: true, power: 'smooth', ground: 'behind' }, log: [], paths: '',
     builds: [], glades: ['home'], forestName: '', nick: '', open: false, kin: [], day: { key: '', ids: [], done: [] }, lanterns: 1, guide: {}, sky: [],
+    who: '', lived: 0, level: 0, ever: [], finds: [], heard: [], seeds: 0, chest: '', tea: 0,
   };
 }
 const calmMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const KINDS: readonly string[] = ['cabin', 'round', 'fire', 'lantern', 'bench', 'table', 'barrel', 'basket'];
+export const BUILD_KINDS: readonly BuildKind[] = ['cabin', 'round', 'fire', 'lantern', 'bench', 'table', 'barrel', 'basket'];
 const CHOICES: { [K in keyof Settings]: readonly Settings[K][] } = {
   quality: ['auto', 'low', 'medium', 'high'], time: ['drift', 'clock'], hemisphere: ['north', 'south'], season: ['auto', 'spring', 'summer', 'autumn'], music: [true, false],
-  text: ['normal', 'large', 'larger'], motion: ['full', 'calm'], hand: ['left', 'right'], look: ['slow', 'normal', 'fast'], buzz: [true, false], power: ['smooth', 'saver'],
+  text: ['normal', 'large', 'larger'], motion: ['full', 'calm'], hand: ['left', 'right'], look: ['slow', 'normal', 'fast'], buzz: [true, false], power: ['smooth', 'saver'], ground: ['behind', 'eyes'],
 };
 const num = (v: unknown, d: number, lo = -1e15, hi = 1e15) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -126,7 +148,7 @@ export function tidy(raw: unknown): Save | null {
     const [x, z] = spot(t);
     return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1) };
   });
-  const builds = arr(s.builds).filter((b) => KINDS.includes(b.kind as string)).slice(0, 57).map((b): BuildSave => {
+  const builds = arr(s.builds).filter((b) => BUILD_KINDS.includes(b.kind as BuildKind)).slice(0, 57).map((b): BuildSave => {
     const [x, z] = spot(b);
     return { id: uid(b.id), kind: b.kind as BuildKind, x, z, rot: num(b.rot, 0), made: num(b.made, 0, 0) };
   });
@@ -138,14 +160,18 @@ export function tidy(raw: unknown): Save | null {
   const guide: Record<string, number> = {};
   if (s.guide && typeof s.guide === 'object') for (const [k, v] of Object.entries(s.guide)) if (k.length < 16 && Number.isInteger(v)) guide[k] = v as number;
   const day = (s.day ?? {}) as Record<string, unknown>;
+  const held = [...new Set(['home', ...words(s.glades, 9)])];
+  const level = Math.floor(num(s.level, settled(trees.length, held.length), 0, LEVELS.length - 1));
   const [px, pz] = dry(num(s.px, f.px, -86, 86), num(s.pz, f.pz, -86, 86));
   return {
     v: 2, trees, builds, settings: settings as unknown as Settings, log, guide, px, pz, yaw: num(s.yaw, f.yaw),
     nextId: Math.max(num(s.nextId, 1, 1), 1 + Math.max(0, ...ids)), lastSeen: Math.min(Date.now(), num(s.lastSeen, Date.now(), 0)), sound: s.sound !== false,
     met: words(s.met, 40), sky: words(s.sky, 10), tutorial: num(s.tutorial, 0, 0, 9), paths: str(s.paths, 60000),
-    glades: [...new Set(['home', ...words(s.glades, 9)])], forestName: str(s.forestName, 24), nick: str(s.nick, 16), open: s.open === true,
+    glades: held, forestName: str(s.forestName, 24), nick: str(s.nick, 16), open: s.open === true,
     kin: arr(s.kin).filter((k) => ['deer', 'stag', 'fox'].includes(k.kind as string)).slice(0, 8).map((k) => ({ kind: k.kind as Kin['kind'], name: str(k.name, 16), trust: num(k.trust, 0, 0, 9), fed: num(k.fed, 0, 0) })),
     day: { key: str(day.key, 12), ids: words(day.ids, 3) as Deed[], done: words(day.done, 3) as Deed[] }, lanterns: num(s.lanterns, 1, 0, 30),
+    who: isPerson(s.who) ? s.who : '', level, lived: Math.max(LEVELS[level].mins * 60, num(s.lived, 0, 0)), ever: words(s.ever, 40) as Deed[], finds: words(s.finds, 12).filter((f): f is FindId => (FIND_IDS as readonly string[]).includes(f)), heard: words(s.heard, 20),
+    seeds: Math.floor(num(s.seeds, 0, 0, 20)), chest: str(s.chest, 12), tea: num(s.tea, 0, 0),
   };
 }
 

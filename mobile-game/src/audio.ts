@@ -1,8 +1,14 @@
-// Fully synthesised audio: a slow score that gains one instrument for each kind
-// of feeling that has grown, plus wind in leaves, water, rain, several kinds of
-// bird by time of day, an owl, crickets, frogs and footsteps by surface.
+// Sound: recorded fire, crickets, birds, water and wind; a slow score that gains
+// one instrument for each kind of feeling that has grown; fireside tunes; and
+// synthesised calls, rain and footsteps by surface.
 
 import type { MoodId } from './moods';
+import { Jukebox, type Player, type Tune } from './tunes';
+
+const ASSETS = `${import.meta.env.BASE_URL}assets/sound/`;
+type Loop = 'fire' | 'night' | 'birds' | 'stream' | 'wind';
+/** Seconds of overlap where a recording meets its own beginning. */
+const SEAM = 2.2;
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 // D major: D – Bm7 – Gmaj7 – Asus
@@ -51,6 +57,20 @@ export class AudioEngine {
   private leaves!: { gain: GainNode; filter: BiquadFilterNode };
   private drops!: GainNode;
   private intensity = 0;
+  private loops: Partial<Record<Loop, { buf: AudioBuffer; gain: GainNode; pan: StereoPannerNode; next: number }>> = {};
+  private voices: Partial<Record<Player, { buf: AudioBuffer; notes: [number, number, number][] }>> = {};
+  /** Everything outdoors; walls muffle it. */
+  private air!: GainNode;
+  private walls!: BiquadFilterNode;
+  private score!: GainNode;
+  private stage!: GainNode;
+  private box!: BiquadFilterNode;
+  private juke = new Jukebox();
+  private tune: { q: Tune; at: number; i: number } | null = null;
+  private tuneIn = -1;
+  private wanted = false;
+  /** Told whenever a new piece begins, or null when the music stops. */
+  onTune: (name: string | null) => void = () => {};
 
   get ready() {
     return !!this.ctx;
@@ -99,12 +119,28 @@ export class AudioEngine {
     const wet = ctx.createGain();
     wet.gain.value = 0.5;
     this.reverb.connect(wet).connect(this.musicBus);
+    this.air = ctx.createGain();
+    this.walls = ctx.createBiquadFilter();
+    this.walls.type = 'lowpass';
+    this.walls.frequency.value = 20000;
+    this.air.connect(this.walls).connect(this.master);
+    this.score = ctx.createGain();
+    this.score.connect(this.musicBus);
+    this.score.connect(this.reverb);
+    // Fireside players, a little to the room; a radio sounds like a radio.
+    this.stage = ctx.createGain();
+    this.box = ctx.createBiquadFilter();
+    this.box.type = 'lowpass';
+    this.box.frequency.value = 20000;
+    const room = ctx.createGain();
+    room.gain.value = 0.32;
+    this.stage.connect(this.box).connect(this.musicBus);
+    this.box.connect(room).connect(this.reverb);
 
     (Object.keys(this.layerTarget) as Layer[]).forEach((k) => {
       const g = ctx.createGain();
       g.gain.value = k === 'pad' ? 1 : 0;
-      g.connect(this.musicBus);
-      g.connect(this.reverb);
+      g.connect(this.score);
       this.layers[k] = g;
     });
 
@@ -118,7 +154,7 @@ export class AudioEngine {
       filter.Q.value = q;
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      src.connect(filter).connect(gain).connect(this.master);
+      src.connect(filter).connect(gain).connect(this.air);
       src.start(0, Math.random() * 2);
       return { gain, filter };
     };
@@ -130,6 +166,127 @@ export class AudioEngine {
 
     this.nextStep = ctx.currentTime + 0.3;
     this.timer = window.setInterval(() => this.schedule(), 90);
+    void this.record();
+  }
+  /** Fetch the recordings; until each arrives its synthesised stand-in plays. */
+  private async record() {
+    const ctx = this.ctx!, get = async (n: string) => ctx.decodeAudioData(await (await fetch(`${ASSETS}${n}.mp3`)).arrayBuffer());
+    await Promise.all((['fire', 'night', 'birds', 'stream', 'wind'] as Loop[]).map(async (n) => {
+      try {
+        const buf = await get(n), gain = ctx.createGain(), pan = ctx.createStereoPanner();
+        gain.gain.value = 0;
+        gain.connect(pan).connect(n === 'fire' ? this.sfxBus : this.air);
+        this.loops[n] = { buf, gain, pan, next: 0 };
+      } catch {
+        /* the stand-in carries on */
+      }
+    }));
+    this.voices.uke = { buf: this.pluck([55, 60, 65, 70, 75, 81]), notes: [55, 60, 65, 70, 75, 81].map((m, i) => [m, i * 2.4, 2.3]) };
+    try {
+      const notes = (await (await fetch(`${ASSETS}notes.json`)).json()) as Record<Player, [number, number, number][]>;
+      for (const n of Object.keys(notes) as Player[]) this.voices[n] = { buf: await get(n), notes: notes[n] };
+    } catch {
+      /* music keeps to what it has */
+    }
+  }
+  /** Nylon strings, one after another: a burst of noise ringing in a loop as long as the note. */
+  private pluck(midis: number[]): AudioBuffer {
+    const ctx = this.ctx!, sr = ctx.sampleRate, buf = ctx.createBuffer(1, Math.ceil(midis.length * 2.4 * sr), sr), out = buf.getChannelData(0);
+    midis.forEach((m, k) => {
+      const period = sr / mtof(m) - 0.5, n = Math.floor(period), frac = period - n, line = new Float32Array(n + 1), base = Math.floor(k * 2.4 * sr);
+      let lp = 0, prev = 0, body = 0, body2 = 0;
+      for (let i = 0; i <= n; i++) line[i] = lp += ((Math.random() * 2 - 1) * (1 - Math.abs((i / n) * 2 - 1) * 0.4) - lp) * 0.42; // soft fingertip
+      for (let i = 0; i < 2.3 * sr; i++) {
+        const j = i % (n + 1), a = line[j], b = line[(j + 1) % (n + 1)], s = a + (b - a) * frac;
+        line[j] = (s * 0.5 + prev * 0.5) * (m > 72 ? 0.9935 : 0.9965);
+        prev = s;
+        // A small wooden body: two broad resonances.
+        body += (s - body) * 0.09;
+        body2 += (body - body2) * 0.02;
+        out[base + i] = (s * 0.55 + (body - body2) * 1.1) * Math.min(1, (2.3 * sr - i) / 4000) * 0.8;
+      }
+    });
+    return buf;
+  }
+  /** One recorded note, moved to pitch from its nearest neighbour. */
+  private play(by: Player, out: AudioNode, midi: number, t: number, dur: number, vol: number): boolean {
+    const v = this.voices[by];
+    if (!v) return false;
+    const ctx = this.ctx!, n = v.notes.reduce((b, q) => (Math.abs(q[0] - midi) < Math.abs(b[0] - midi) ? q : b)), rate = Math.pow(2, (midi - n[0]) / 12);
+    const s = ctx.createBufferSource(), g = ctx.createGain(), long = by === 'flute' || by === 'cello', len = Math.min(n[2] / rate, long ? dur + 0.35 : Math.max(dur + 0.8, 1.6));
+    s.buffer = v.buf;
+    s.playbackRate.value = rate;
+    const loud = vol * { piano: 0.85, harp: 0.8, flute: 0.4, cello: 0.5, marimba: 0.6, uke: 0.75 }[by];
+    g.gain.setValueAtTime(long ? 0 : loud, t);
+    if (long) g.gain.linearRampToValueAtTime(loud, t + 0.12);
+    g.gain.setTargetAtTime(0, t + len - (long ? 0.35 : 0.5), 0.13);
+    s.connect(g).connect(out);
+    s.start(t, n[1], n[2]);
+    s.stop(t + len + 0.4);
+    return true;
+  }
+  // --------------------------------------------------------------- fireside
+  /** Start or stop the music. `radio` gives it the voice of a small speaker. */
+  music(on: boolean, radio = false) {
+    if (this.box && this.ctx) this.box.frequency.setTargetAtTime(radio ? 3400 : 20000, this.ctx.currentTime, 0.1);
+    if (on === this.wanted) return;
+    this.wanted = on;
+    this.tuneIn = on ? 1.6 : -1;
+    if (!on) this.hush();
+  }
+  get playing() {
+    return this.tune?.q.name ?? null;
+  }
+  /** Whether this piece has a ukulele in it, so someone can be seen playing it. */
+  get strings() {
+    return !!this.tune?.q.notes.some((n) => n.by === 'uke');
+  }
+  /** Ask for a piece for ukulele alone. */
+  solo() {
+    this.hush();
+    this.tuneIn = 0.4;
+    this.juke.want = 'uke';
+  }
+  skip() {
+    this.hush();
+    this.tuneIn = 0.9;
+  }
+  private hush() {
+    if (this.tune) this.onTune(null);
+    this.tune = null;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.stage.gain.cancelScheduledValues(t);
+    this.stage.gain.setTargetAtTime(0, t, 0.25);
+  }
+  private perform(dt: number, near: number) {
+    const ctx = this.ctx!, t = ctx.currentTime;
+    if (!this.wanted) return;
+    if (!this.tune) {
+      this.tuneIn -= dt;
+      if (this.tuneIn > 0 || !this.voices.piano) return;
+      this.tune = { q: this.juke.next(), at: t + 0.5, i: 0 };
+      this.onTune(this.tune.q.name);
+    }
+    this.stage.gain.setTargetAtTime(near, t, 0.2);
+  }
+  private playTune() {
+    const T = this.tune, ctx = this.ctx!;
+    if (!T) return;
+    const beat = 60 / T.q.bpm;
+    // After a pause (a call, another app) carry on from here instead of rushing to catch up.
+    const next = T.q.notes[T.i];
+    if (next && T.at + next.t * beat < ctx.currentTime - 0.3) T.at = ctx.currentTime + 0.1 - next.t * beat;
+    for (; T.i < T.q.notes.length; T.i++) {
+      const n = T.q.notes[T.i], at = T.at + n.t * beat;
+      if (at > ctx.currentTime + 0.4) return;
+      this.play(n.by, this.stage, n.midi, Math.max(at, ctx.currentTime), n.d * beat, n.v);
+    }
+    if (ctx.currentTime > T.at + T.q.beats * beat) {
+      this.tune = null;
+      this.tuneIn = 5 + Math.random() * 5; // a little quiet, just the fire
+      this.onTune(null);
+    }
   }
 
   setVolumes(master: number, music: number) {
@@ -229,6 +386,19 @@ export class AudioEngine {
   private schedule() {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
+    this.playTune();
+    for (const l of Object.values(this.loops)) {
+      if (l.next > ctx.currentTime + 0.5) continue;
+      const at = Math.max(ctx.currentTime, l.next), s = ctx.createBufferSource(), g = ctx.createGain(), off = l.next ? 0 : Math.random() * (l.buf.duration * 0.6), len = l.buf.duration - off;
+      s.buffer = l.buf;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(1, at + SEAM);
+      g.gain.setValueAtTime(1, at + len - SEAM);
+      g.gain.linearRampToValueAtTime(0, at + len);
+      s.connect(g).connect(l.gain);
+      s.start(at, off);
+      l.next = at + len - SEAM;
+    }
     if (this.nextStep < ctx.currentTime - 0.5) this.nextStep = ctx.currentTime + 0.05;
     while (this.nextStep < ctx.currentTime + 0.35) {
       this.playStep(this.step, this.nextStep);
@@ -260,12 +430,13 @@ export class AudioEngine {
         }
       }
       if (on('sorrow')) {
-        this.tone(L.sorrow, 'sawtooth', mtof(CELLO[bar % 4]), t + 0.1, barLen * 0.85, 0.06, 0.7, 1.8, { lp: 520, vibrato: 2.5 });
+        if (!this.play('cello', L.sorrow, CELLO[bar % 4], t + 0.1, barLen * 0.9, 0.2)) this.tone(L.sorrow, 'sawtooth', mtof(CELLO[bar % 4]), t + 0.1, barLen * 0.85, 0.06, 0.7, 1.8, { lp: 520, vibrato: 2.5 });
       }
       if (on('courage')) this.tone(L.courage, 'triangle', mtof(chord[0] - 12), t, barLen * 0.8, 0.09, 0.05, 1.2, { lp: 300 });
       if (on('hope') && bar % 2 === 0) {
         for (const [st, n, len] of FLUTE[(bar >> 1) % 4]) {
           const tt = t + st * STEP;
+          if (this.play('flute', L.hope, n, tt, len * STEP * 0.9, 0.17)) continue;
           this.tone(L.hope, 'sine', mtof(n), tt, len * STEP * 0.85, 0.05, 0.09, 0.5, { vibrato: 5 });
           this.noiseHit(L.hope, tt, 0.12, 0.012, 'bandpass', mtof(n) * 2, mtof(n) * 2, 4);
         }
@@ -274,12 +445,12 @@ export class AudioEngine {
     if (on('joy')) {
       const arp = [0, 2, 4, 2, 3, 4, 2, 1];
       const n = chord[arp[(s + bar * 3) % 8]] + 12;
-      this.tone(L.joy, 'triangle', mtof(n), t, 0.03, 0.05, 0.004, 0.55);
-      if (s % 4 === 2) this.tone(L.joy, 'sine', mtof(n + 12), t + STEP * 0.5, 0.02, 0.02, 0.004, 0.4);
+      if (!this.play('harp', L.joy, n, t, 0.6, s ? 0.09 : 0.13)) this.tone(L.joy, 'triangle', mtof(n), t, 0.03, 0.05, 0.004, 0.55);
+      if (s % 4 === 2 && !this.voices.harp) this.tone(L.joy, 'sine', mtof(n + 12), t + STEP * 0.5, 0.02, 0.02, 0.004, 0.4);
     }
     if (on('calm') && (s === 0 || s === 5) && (bar + s) % 3 !== 2) {
       const n = chord[2 + ((bar + s) % 3)] + 24;
-      this.bell(L.calm, n, t, 0.045, 3);
+      if (!this.play('piano', L.calm, n - 12, t, 2.6, 0.16)) this.bell(L.calm, n, t, 0.045, 3);
     }
     if (on('courage') && (s === 0 || s === 3 || s === 6)) {
       this.tone(L.courage, 'sine', 95, t, 0.16, s === 0 ? 0.3 : 0.17, 0.004, 0.25, { glide: 42 });
@@ -289,41 +460,56 @@ export class AudioEngine {
 
   // --------------------------------------------------------------- ambience
   /** Per-frame world state -> ambience levels. */
-  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; fire: number }) {
+  update(dt: number, w: { day: number; hour: number; trees: number; birds: number; crickets: boolean; water: number; rain: number; wind: number; fire: number; /** -1 left .. 1 right */ firePan: number; inside: boolean; /** How close the music is, 0..1. */ music: number }) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime, R = this.loops;
+    this.perform(dt, w.music);
+    this.score.gain.setTargetAtTime(this.tune ? 1 - w.music : 1, t, 0.8);
+    this.walls.frequency.setTargetAtTime(w.inside ? 900 : 20000, t, 0.25);
+    this.air.gain.setTargetAtTime(w.inside ? 0.6 : 1, t, 0.25);
+    const dry = Math.max(0, 1 - w.rain * 2.5), dawn = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5);
+    const level = (k: Loop, v: number, s = 0.7) => R[k]?.gain.gain.setTargetAtTime(v, t, s);
+    level('fire', w.fire * 1.5, 0.2);
+    R.fire?.pan.pan.setTargetAtTime(w.firePan * 0.6, t, 0.15);
+    level('night', w.day < 0.4 && w.crickets ? (0.4 - w.day) * 0.95 * dry : 0, 2);
+    level('birds', w.day > 0.4 ? (0.12 + w.trees * 0.3 + dawn * 0.35) * (0.4 + w.birds * 0.6) * dry : 0, 2);
+    level('stream', w.water * w.water * 0.42);
     // Gusts arrive in the open air first, then run through the leaves.
     const gust = (0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3)) * w.wind;
     const late = (0.5 + 0.5 * Math.sin((t - 0.8) * 0.23) * Math.sin((t - 0.8) * 0.071 + 1.3)) * w.wind;
-    this.wind.gain.gain.setTargetAtTime(0.018 + gust * 0.03, t, 0.4);
+    level('wind', 0.1 + gust * 0.4);
+    this.wind.gain.gain.setTargetAtTime((0.018 + gust * 0.03) * (R.wind ? 0.4 : 1), t, 0.4);
     this.wind.filter.frequency.setTargetAtTime(300 + gust * 300, t, 0.5);
     this.leaves.gain.gain.setTargetAtTime(w.trees * (0.004 + late * late * 0.022), t, 0.5);
     this.leaves.filter.frequency.setTargetAtTime(2400 + late * 1300, t, 0.6);
-    this.sea.gain.setTargetAtTime(w.water * (0.022 + 0.012 * Math.sin(t * 1.9) * Math.sin(t * 0.7)), t, 0.3);
+    this.sea.gain.setTargetAtTime((R.stream ? 0.4 : 1) * w.water * (0.022 + 0.012 * Math.sin(t * 1.9) * Math.sin(t * 0.7)), t, 0.3);
     this.rain.gain.setTargetAtTime(w.rain * 0.045, t, 0.6);
     this.drops.gain.setTargetAtTime(w.rain * (0.03 + w.trees * 0.035), t, 0.6);
 
     this.chirpIn -= dt;
     if (this.chirpIn <= 0) {
       const chorus = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5); // dawn chorus
-      this.chirpIn = (0.8 + Math.random() * 6) / (0.35 + w.birds + chorus);
+      this.chirpIn = ((0.8 + Math.random() * 6) / (0.35 + w.birds + chorus)) * (R.birds ? 2.6 : 1);
       if (w.day > 0.4 && w.rain < 0.35) this.song(t, Math.floor(Math.random() * 5), w.hour);
     }
     this.cricketIn -= dt;
     if (this.cricketIn <= 0) {
       this.cricketIn = 0.4 + Math.random() * 0.8;
-      if (w.day < 0.4 && w.crickets && w.rain < 0.3) {
+      if (!R.night && w.day < 0.4 && w.crickets && w.rain < 0.3) {
         const f = 3900 + Math.random() * 600, out = this.panner(Math.random() * 1.6 - 0.8);
         for (let i = 0; i < 4; i++) this.tone(out, 'sine', f, t + i * 0.055, 0.025, 0.006, 0.005, 0.03);
       }
     }
     this.crackleIn -= dt;
     if (this.crackleIn <= 0) {
-      this.crackleIn = 0.03 + Math.random() * Math.random() * 0.5;
+      // Over the recording: the odd snap and settling log, never twice the same.
+      this.crackleIn = R.fire ? 0.15 + Math.random() * Math.random() * 3.2 : 0.03 + Math.random() * Math.random() * 0.5;
       if (w.fire > 0.02) {
-        this.noiseHit(this.sfxBus, t, 0.012 + Math.random() * 0.03, w.fire * (0.012 + Math.random() * 0.05), 'bandpass', 1200 + Math.random() * 3800, 900, 2);
-        if (Math.random() < 0.4) this.noiseHit(this.sfxBus, t, 0.5, w.fire * 0.03, 'lowpass', 260 + Math.random() * 120, 180, 0.6);
+        const out = this.panner(w.firePan * 0.6 + (Math.random() - 0.5) * 0.25), big = Math.random() < 0.18, n = big ? 2 + Math.floor(Math.random() * 4) : 1;
+        for (let i = 0; i < n; i++) this.noiseHit(out, t + i * (0.02 + Math.random() * 0.05), 0.006 + Math.random() * 0.02, w.fire * (0.03 + Math.random() * (big ? 0.16 : 0.06)), 'bandpass', 1500 + Math.random() * 3600, 1100, 1.6);
+        if (big) this.tone(out, 'sine', 190 + Math.random() * 60, t, 0.012, w.fire * 0.05, 0.001, 0.05, { glide: 90 });
+        if (Math.random() < 0.16) this.noiseHit(out, t, 0.7 + Math.random() * 0.8, w.fire * 0.012, 'highpass', 4200, 5600, 0.5); // sap hissing
       }
     }
     this.owlIn -= dt;
@@ -424,6 +610,31 @@ export class AudioEngine {
       this.noiseHit(this.sfxBus, t, 0.11, v, 'bandpass', 2300 + Math.random() * 900, 1300, 0.8);
       this.tone(this.sfxBus, 'sine', 110, t, 0.03, v * 0.5, 0.003, 0.06, { glide: 60 });
     }
+  }
+  /** Slow breath of someone asleep. */
+  snooze(out: boolean) {
+    if (this.ctx) this.noiseHit(this.sfxBus, this.ctx.currentTime, out ? 1.5 : 1.1, out ? 0.012 : 0.007, 'bandpass', out ? 620 : 950, out ? 380 : 1200, 0.7);
+  }
+  /** Cloth: sitting down, getting up, pulling up a blanket. */
+  rustle() {
+    if (!this.ctx) return;
+    for (let i = 0; i < 4; i++) this.noiseHit(this.sfxBus, this.ctx.currentTime + i * 0.09, 0.16, 0.022, 'bandpass', 1500 + Math.random() * 900, 900, 0.6);
+  }
+  /** Something small found in the grass. */
+  found() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [74, 78, 81, 86, 90].forEach((m, i) => this.play('harp', this.score, m, t + i * 0.13, 1.6, 0.35) || this.bell(this.reverb, m, t + i * 0.13, 0.08, 2.4));
+  }
+  /** A soft shimmer that grows as you come near something hidden. */
+  glint(near: number) {
+    if (this.ctx) this.bell(this.reverb, 93 + Math.floor(Math.random() * 3) * 2, this.ctx.currentTime, 0.02 + near * 0.05, 1.4);
+  }
+  pour() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 26; i++) this.tone(this.sfxBus, 'sine', 500 + i * 26 + Math.random() * 240, t + i * 0.065, 0.02, 0.012, 0.004, 0.05, { glide: 900 + i * 30 });
+    this.noiseHit(this.sfxBus, t, 1.7, 0.02, 'bandpass', 1800, 2600, 0.7);
   }
   /** One mallet blow while something is being built. */
   knock() {

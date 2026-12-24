@@ -4,8 +4,13 @@
 import * as THREE from 'three';
 import type { Animal } from './animals';
 import type { AudioEngine } from './audio';
-import { BUILDS, BUILD_BY_KIND, Builds, isHut } from './builds';
+import { BUILDS, BUILD_BY_KIND, Builds, isHut, type Live } from './builds';
+import type { PersonId } from './cast';
+import { Company, LOGS } from './company';
+import { FILL } from './people';
 import { Environment, U, natural, qs } from './env';
+import { FIND, Finds, type FindDef } from './finds';
+import { cap, opensAt, rise } from './levels';
 import { Forest, treeHeight, type Detail } from './forest';
 import { Boat, JETTY } from './boat';
 import { asSave, type Friend, type Grove } from './friends';
@@ -15,9 +20,9 @@ import { Pond } from './pond';
 import { buzz } from './native';
 import { Post } from './post';
 import { GLADES, GLADE_GLSL, Realm, TREES_TO_CLAIM, gladeAt, gladeUniform, survey, type GladeState } from './realm';
-import type { Deed } from './wishes';
+import { dayKey, type Deed } from './wishes';
 import { Wonders, type WonderId } from './wonders';
-import { GARDEN_RADIUS, GROW_SECONDS, maxTrees, sameDay, writeSave, type BuildKind, type Save, type TreeSave } from './state';
+import { GARDEN_RADIUS, GROW_SECONDS, maxTrees, sameDay, writeSave, type BuildKind, type FindId, type Save, type TreeSave } from './state';
 import { HILL, POND, WORLD, dry, heightAt, heightTexture, shore, terrainGeometry } from './terrain';
 import { Air } from './weather';
 
@@ -51,13 +56,21 @@ export interface WorldEvents {
   ask: (what: 'breathe' | 'name', who?: Animal) => void;
   film: (s: { p: number; when: number } | null) => void;
   wonder: (id: WonderId) => void;
+  found: (f: FindDef) => void;
+  /** A new level has been reached. */
+  rise: () => void;
+  /** Which way the compass points: radians clockwise from straight ahead. */
+  needle: (n: { angle: number; text: string } | null) => void;
   /** The phone took the graphics away; the page has to start again. */
   lost: () => void;
 }
 export type View = 'eyes' | 'follow' | 'side' | 'sky' | 'top';
-export type ActionId = 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish';
+export type ActionId = 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip';
 export interface Action { id: ActionId; label: string }
 export interface Label { id: string; x: number; y: number; text: string; sub: string; kind: 'held' | 'free' | 'ready' | 'friend' | 'kin'; alpha: number }
+interface Seat { kind: 'log' | 'bench' | 'stool' | 'rocker' | 'bed'; x: number; z: number; /** Which way the sitter faces. */ face: number; /** Height of the seat above the floor. */ top: number; fire?: THREE.Vector3; log?: number }
+/** How far behind you the camera walks. */
+const BEHIND = 3.3;
 const WEAR = 256;
 function glowTexture() {
   const c = document.createElement('canvas');
@@ -91,6 +104,12 @@ export class World {
   friends: Friend[] = [];
   readonly wonders = new Wonders();
   readonly boat = new Boat();
+  readonly company = new Company();
+  readonly finds = new Finds();
+  /** Choosing who to be: the camera faces you. */
+  choosing = false;
+  carrying = false;
+  seeking = false;
   pos = new THREE.Vector3();
   yaw = 0;
   pitch = 0.02;
@@ -127,8 +146,19 @@ export class World {
   private centre = new THREE.Vector3();
   private reach = 30;
   private look = new THREE.Vector3();
-  private view: View = 'eyes';
-  private seat: { fire: THREE.Vector3; x: number; z: number } | null = null;
+  view: View = 'eyes';
+  private seat: Seat | null = null;
+  private clip = 9;
+  private asleep = 0;
+  private radio: { x: number; z: number; o: THREE.Object3D } | null = null;
+  private indoors = false;
+  private strumming = false;
+  private crouch = 0;
+  private glintIn = 2;
+  private needleIn = 0;
+  private riseIn = 2;
+  private chooseHour = 0;
+  private leaned = 0;
   private placing: { kind: BuildKind; turn: number; x: number; z: number; ok: boolean } | null = null;
   private lastAction = '';
   private actionIn = 0;
@@ -277,15 +307,24 @@ export class World {
     const stone = this.forest.stone();
     this.realm.build(stone.geometry, stone.material);
     this.me = this.lantern();
+    this.finds.build((n) => this.builds.prop(n), glowTexture(), [...this.forest.obstacles([])]);
+    this.company.instrument = () => this.instrument();
+    this.company.onArrive = (n) => this.ev.toast(`${n.join(' and ')} join you by the fire.`);
     this.boat.build(this.builds.wood('plank'), this.builds.wood('bark'), this.builds.prop('lantern'));
     this.boat.onStroke = () => this.audio.footstep('water', false);
     this.wonders.seen = (id) => this.home.sky.includes(id);
     this.wonders.onSeen = (id) => this.active && this.ev.wonder(id);
     this.life.animals.kin = this.save.kin;
     this.scene.add(this.boat.root, this.boat.jetty, this.wonders.group);
-    this.scene.add(this.forest.group, this.life.group, this.builds.group, this.realm.group, this.me);
+    this.scene.add(this.forest.group, this.life.group, this.builds.group, this.realm.group, this.finds.group, this.company.group, this.me);
     this.freeStart();
     progress(0.84, 'Bringing the trees close');
+    if (this.save.who) await this.become(this.save.who);
+    if (this.save.settings.ground === 'behind' && this.company.me) {
+      this.dist = this.distT = BEHIND;
+      this.pitch = this.pitchT = -0.1;
+      this.view = 'follow';
+    }
     await this.forest.preload(this.save.trees, this.pos);
     this.life.animals.onFlutter = () => this.audio.flutter();
     this.refresh();
@@ -357,6 +396,53 @@ export class World {
     this.resize();
   }
 
+  // ------------------------------------------------------------- who you are
+  async become(id: PersonId) {
+    try {
+      await this.company.become(id);
+      this.company.me!.onStep = () => this.footfall();
+    } catch {
+      this.ev.toast('This person could not be fetched. Check your connection and try again.');
+    }
+  }
+  private instrument() {
+    const g = new THREE.Group(), o = this.builds.prop('ukulele');
+    o.scale.multiplyScalar(1.15);
+    o.position.y = -0.21;
+    g.add(o);
+    return g;
+  }
+  /** Step in front of the camera to choose, or back into the forest. */
+  choose(on: boolean) {
+    if (on === this.choosing) return;
+    if (on) {
+      this.leaveBoat();
+      this.stand();
+      this.stopTour();
+      this.finishBuild(false);
+      this.chooseHour = this.env.hour;
+      this.env.setHour(16.2);
+      this.wholeT = this.whole = 0;
+      this.drift = false;
+      this.dist = this.distT = 1.45;
+      this.pitch = this.pitchT = -0.03;
+      // Face the light, with open forest behind.
+      this.env.update(0.001);
+      this.yaw = this.yawT = Math.atan2(U.uSunDir.value.x, U.uSunDir.value.z) + 0.75;
+    } else {
+      this.env.setHour(this.chooseHour);
+      this.yaw = this.yawT = this.yaw + Math.PI;
+      this.home.settings.ground = 'behind';
+    }
+    this.choosing = on;
+    this.fade = 0.9;
+    if (!on) this.ground();
+  }
+  /** Back to walking: just behind yourself, or through your own eyes. */
+  ground() {
+    this.setView(this.home.settings.ground === 'eyes' || !this.company.me ? 'eyes' : 'follow');
+  }
+
   // ------------------------------------------------------------ trodden paths
   private unpackWear() {
     this.wear.fill(0);
@@ -404,7 +490,9 @@ export class World {
     g.fillStyle = '#000';
     g.fillRect(0, 0, 512, 512);
     g.globalCompositeOperation = 'lighter';
-    this.forest.clear = [...this.builds.footprints(), [JETTY.x, JETTY.z, 1.1], [this.boat.jetty.position.x, this.boat.jetty.position.z, 2.6]];
+    this.finds.sync(this.save.glades, this.visiting ? [] : this.save.finds);
+    this.finds.group.visible = !this.visiting;
+    this.forest.clear = [...this.builds.footprints(), ...(this.visiting ? [] : this.finds.spots()), [JETTY.x, JETTY.z, 1.1], [this.boat.jetty.position.x, this.boat.jetty.position.z, 2.6]];
     for (const t of [...this.save.trees, ...this.forest.wild]) {
       const r = (1 + treeHeight(t) * 0.36) * M;
       const x = (t.x + WORLD / 2) * M, y = (t.z + WORLD / 2) * M;
@@ -449,7 +537,7 @@ export class World {
 
     this.builds.sync(this.save.builds);
     this.trunks = this.forest.obstacles(this.save.trees);
-    this.solid = [...this.trunks, ...this.builds.walls(), ...GLADES.map((q): [number, number, number] => [q.cx, q.cz, 0.5])];
+    this.solid = [...this.trunks, ...this.builds.walls(), ...GLADES.map((q): [number, number, number] => [q.cx, q.cz, 0.5]), ...(this.visiting ? [] : this.finds.spots().filter((q) => q[2] > 0.4))];
     this.roomy = [...this.trunks, ...this.builds.footprints()];
     this.glades = survey(this.save.trees, this.save.glades);
     this.realm.sync(this.glades, this.save.trees);
@@ -483,8 +571,10 @@ export class World {
       if (Math.hypot(x, z) > GARDEN_RADIUS || shore(x, z) < 1.6) continue;
       if ([...this.save.trees, ...this.forest.wild].some((t) => Math.hypot(t.x - x, t.z - z) < wide)) continue;
       if (this.forest.clear.some(([a, b, q]) => Math.hypot(a - x, b - z) < q + 1.6) || GLADES.some((q) => Math.hypot(q.cx - x, q.cz - z) < 2)) continue;
-      const first = this.freshDay;
-      const tree: TreeSave = { id: this.save.nextId++, mood, note: note.trim().slice(0, 120), planted: Date.now(), x, z, rot: Math.random() * 6.28, growth: first ? 0.12 : 0 };
+      if (this.finds.list.some((f) => f.root.visible && Math.hypot(f.x - x, f.z - z) < 1.8)) continue;
+      const first = this.freshDay, seed = this.save.seeds > 0;
+      if (seed) this.save.seeds--;
+      const tree: TreeSave = { id: this.save.nextId++, mood, note: note.trim().slice(0, 120), planted: Date.now(), x, z, rot: Math.random() * 6.28, growth: seed ? 0.5 : first ? 0.12 : 0 };
       this.save.trees.push(tree);
       this.save.log.push([tree.planted, mood]);
       if (this.save.log.length > 4000) this.save.log.shift();
@@ -526,7 +616,7 @@ export class World {
     const list = [...this.save.trees].sort((a, b) => a.planted - b.planted);
     if (!list.length) return;
     this.leaveBoat();
-    this.setView('eyes');
+    this.ground();
     this.stand();
     // A long history is sampled evenly, always ending with the newest tree.
     const n = Math.min(12, list.length);
@@ -588,7 +678,7 @@ export class World {
   setMove(x: number, y: number) {
     if (this.tour && Math.hypot(x, y) > 0.2) this.stopTour();
     if (Math.hypot(x, y) > 0.2) {
-      if (this.seat) this.stand();
+      if (this.seat && !this.asleep) this.stand();
       // Walking brings a wide view back to where you stand.
       if (this.wholeT) {
         this.wholeT = 0;
@@ -618,34 +708,43 @@ export class World {
     // Distance at which the whole forest fits the narrower side of the screen.
     const half = Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * Math.min(1, this.camera.aspect));
     const fit = Math.min(118, this.reach / Math.tan(half));
-    const [d, p, w] = { eyes: [0, 0.02, 0], follow: [6.5, -0.24, 0], side: [Math.min(74, fit * 0.85), -0.3, 1], sky: [Math.min(96, fit), -0.68, 1], top: [fit, -1.5, 1] }[v];
+    const [d, p, w] = { eyes: [0, 0.02, 0], follow: [BEHIND, -0.1, 0], side: [Math.min(74, fit * 0.85), -0.3, 1], sky: [Math.min(96, fit), -0.68, 1], top: [fit, -1.5, 1] }[v];
     this.distT = d;
     this.pitchT = p;
     this.wholeT = w;
     this.drift = false;
-    if (v !== 'eyes') this.stopTour();
+    if (w) this.stopTour();
     this.setZoom(1);
     this.name(v);
   }
   private name(v: View) {
     if (v === this.view) return;
     this.view = v;
+    if (v === 'eyes' || v === 'follow') this.settle = v;
     this.ev.view(v);
+  }
+  /** Remember how the player likes to walk. */
+  private set settle(v: 'eyes' | 'follow') {
+    if (this.active && !this.placing && !this.choosing && !this.seat) this.home.settings.ground = v === 'eyes' ? 'eyes' : 'behind';
   }
   /** Pinch or wheel: one unbroken move from your own eyes up to the sky. */
   private pull(ratio: number) {
     if (this.photo && this.distT === 0) return this.setZoom(this.zoom / ratio);
+    if (this.choosing) {
+      this.distT = Math.min(4, Math.max(1.1, this.distT * ratio));
+      return;
+    }
     const was = this.distT;
     ratio **= 1.25;
     let d = (was + 1.6) * ratio - 1.6;
     if (was === 0 && ratio > 1) {
       this.pullOut *= ratio;
       if (this.pullOut < 1.12) return;
-      d = 3.8;
-      this.pitchT = Math.min(this.pitchT, -0.16);
+      d = BEHIND;
+      this.pitchT = Math.min(this.pitchT, -0.1);
     }
     this.pullOut = 1;
-    if (d < (d < was ? 3.4 : 2.2)) d = 0;
+    if (d < (d < was ? 2 : 1.4)) d = 0;
     this.distT = Math.min(125, d);
     // Rising also tips the view down, so you never end up staring at a hillside.
     if (d > was && d > 14) this.pitchT = Math.min(this.pitchT, -0.2 - Math.min(0.35, d / 200));
@@ -655,7 +754,7 @@ export class World {
   private pullOut = 1;
   private turnBy(dYaw: number, dPitch: number) {
     this.yawT += dYaw;
-    this.pitchT = this.distT > 0 ? Math.min(-0.03, Math.max(-1.53, this.pitchT + dPitch)) : Math.min(1.3, Math.max(-1.3, this.pitchT + dPitch));
+    this.pitchT = this.distT > 0 ? Math.min(this.distT < 6 ? 0.55 : -0.03, Math.max(-1.53, this.pitchT + dPitch)) : Math.min(1.3, Math.max(-1.3, this.pitchT + dPitch));
   }
 
   // -------------------------------------------------------- huts and glades
@@ -694,6 +793,7 @@ export class World {
     if (!this.save.glades.includes(gladeAt(x, z).id)) return `Claim ${gladeAt(x, z).name} first`;
     if (this.trunks.some(([a, b, q]) => q < 0.9 && Math.hypot(a - x, b - z) < r * 0.86 + q) && [...this.save.trees, ...this.forest.wild].some((t) => Math.hypot(t.x - x, t.z - z) < r * 0.86 + 0.4)) return 'A tree is in the way';
     if (GLADES.some((g) => Math.hypot(g.cx - x, g.cz - z) < r + 0.8)) return 'Leave room for the cairn';
+    if (this.finds.list.some((f) => f.root.visible && Math.hypot(f.x - x, f.z - z) < r + 0.6)) return 'Something is lying in the grass here';
     if (this.save.builds.some((b) => Math.hypot(b.x - x, b.z - z) < (r + BUILD_BY_KIND[b.kind].r) * 0.88)) return 'Something is already here';
     if (big) {
       let lo = 1e9, hi = -1e9;
@@ -712,13 +812,13 @@ export class World {
     this.placing = null;
     this.builds.setGhost(null);
     this.ev.placing(null);
-    if (!keep) return this.setView('eyes');
+    this.ground();
+    if (!keep) return;
     this.save.builds.push({ id: this.save.nextId++, kind: P.kind, x: P.x, z: P.z, rot: this.yaw + P.turn, made: Date.now() });
     buzz('soft');
     this.refresh();
     this.ev.change();
     this.store();
-    if (isHut(P.kind)) this.drift = true;
   }
   takeDown(id: number) {
     this.save.builds = this.save.builds.filter((b) => b.id !== id);
@@ -728,18 +828,91 @@ export class World {
   }
   /** What the player may build now, and why not. */
   shop() {
-    const n = this.save.glades.length;
     return BUILDS.map((b) => {
       const have = this.save.builds.filter((q) => q.kind === b.kind).length;
-      return { ...b, have, locked: n < b.glades, full: have >= b.max };
+      const max = Math.min(b.max, cap(b.kind, this.save.level));
+      return { ...b, have, max, opens: opensAt(b.kind), locked: max === 0, full: have >= max };
     });
   }
 
   stand() {
     this.builds.breath = 1;
+    if (this.strumming) this.strum(false);
     if (!this.seat) return;
+    if (this.seat.kind === 'bed') {
+      const hut = this.builds.inside(this.seat.x, this.seat.z);
+      if (hut) [this.pos.x, this.pos.z] = this.builds.spot(hut, 0.1, hut.save.kind === 'cabin' ? -0.7 : -0.2);
+    }
     this.seat = null;
+    this.asleep = 0;
     this.life.fireside = false;
+    this.actionIn = 0;
+    if (this.active) this.audio.rustle();
+  }
+  /** Sit (or lie) somewhere, with the camera to one side so you can see what you see. */
+  private rest(seat: Seat, side = 0.75) {
+    if (this.dist > 14) this.ground();
+    this.seat = seat;
+    this.vel.set(0, 0);
+    const to = seat.face + Math.PI + (this.distT > 0 ? side : 0);
+    this.yawT = this.yaw + Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw));
+    this.pitchT = this.distT > 0 ? -0.12 : 0;
+    this.audio.rustle();
+  }
+  /** Use something from your keepsakes. */
+  use(id: FindId) {
+    if (this.visiting && id !== 'spyglass' && id !== 'ukulele' && id !== 'lamp') return this.ev.toast('That one is for your own forest.');
+    if (id === 'lamp') {
+      this.carrying = !this.carrying;
+      if (this.carrying) this.strum(false);
+      this.audio.knock();
+    } else if (id === 'compass') {
+      this.seeking = !this.seeking;
+      if (!this.seeking) this.ev.needle(null);
+    } else if (id === 'tea') {
+      if (Date.now() - this.save.tea < 600000) return this.ev.toast('The pot is still warm. Another in a little while.');
+      this.save.tea = Date.now();
+      this.stand();
+      this.leaveBoat();
+      const a = this.company.me?.heading ?? this.yaw + Math.PI, x = this.pos.x + Math.sin(a) * 0.75, z = this.pos.z + Math.cos(a) * 0.75, o = this.builds.prop('teaset');
+      o.scale.multiplyScalar(0.62);
+      o.position.set(x, this.builds.floorAt(x, z), z);
+      o.rotation.y = a;
+      this.scene.add(o);
+      this.crouch = 7;
+      this.audio.pour();
+      for (const t of this.save.trees) t.growth = Math.min(1, t.growth + 0.12);
+      this.refresh();
+      this.ev.toast('You stop for tea. The young trees lean in a little.');
+      window.setTimeout(() => this.scene.remove(o), 9000);
+    } else if (id === 'radio') {
+      if (this.radio) this.unplug();
+      else {
+        this.leaveBoat();
+        const a = (this.company.me?.heading ?? this.yaw + Math.PI) + 0.7, x = this.pos.x + Math.sin(a) * 0.8, z = this.pos.z + Math.cos(a) * 0.8, o = this.builds.prop('boombox');
+        o.scale.multiplyScalar(0.62);
+        o.position.set(x, this.builds.floorAt(x, z), z);
+        o.rotation.y = a + Math.PI;
+        this.scene.add(o);
+        this.radio = { x, z, o };
+        this.audio.knock();
+      }
+    } else if (id === 'ukulele') this.strum(!this.strumming);
+    this.store();
+    this.actionIn = 0;
+  }
+  private unplug() {
+    if (this.radio) this.scene.remove(this.radio.o);
+    this.radio = null;
+  }
+  private strum(on: boolean) {
+    if (on === this.strumming) return;
+    this.strumming = on;
+    if (on) {
+      this.carrying = false;
+      this.audio.solo();
+    }
+    this.company.me?.hold('uke', on ? this.instrument() : null);
     this.actionIn = 0;
   }
   act(id: ActionId) {
@@ -752,24 +925,67 @@ export class World {
       this.refresh();
       this.ev.change();
       this.store();
-      this.ev.toast(`${g.glade.name} is yours. Your forest has room for ten more trees.`);
-      this.setView('sky');
-      this.drift = true;
-    } else if (id === 'sit') {
+      this.ev.toast(`${g.glade.name} is yours. Something has been lying here a long time. Look for a glint in the grass.`);
+      // Kneel at the cairn while its flag goes up, seen from where you stand.
+      this.crouch = 3.2;
+      this.ground();
+      const to = Math.atan2(this.pos.x - g.glade.cx, this.pos.z - g.glade.cz) + (this.distT > 0 ? 0.55 : 0);
+      if (this.company.me) this.company.me.heading = Math.atan2(g.glade.cx - this.pos.x, g.glade.cz - this.pos.z);
+      this.yawT = this.yaw + Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw));
+      this.pitchT = this.distT > 0 ? 0.02 : 0.12;
+    } else if (id === 'pick') {
+      const f = this.finds.hidden(this.pos.x, this.pos.z, 2.4);
+      if (!f) return;
+      this.crouch = 2;
+      if (this.company.me) this.company.me.heading = Math.atan2(f.x - this.pos.x, f.z - this.pos.z);
+      this.save.finds.push(f.def.id);
+      this.audio.found();
+      buzz('good');
+      this.refresh();
+      this.store();
+      this.ev.found(f.def);
+    } else if (id === 'chest') {
+      if (this.save.chest === dayKey()) return;
+      this.save.chest = dayKey();
+      this.save.seeds = Math.min(20, this.save.seeds + 3);
+      this.save.lanterns = Math.min(30, this.save.lanterns + 1);
+      this.crouch = 2;
+      this.audio.knock();
+      this.audio.found();
+      this.store();
+      this.ev.toast('Three old seeds and a sky lantern. Your next three trees will start half grown.');
+    } else if (id === 'rock') {
+      const f = this.finds.standing('rocker', this.pos.x, this.pos.z, 2.6);
+      if (f) this.rest({ kind: 'rocker', x: f.x - 0.02, z: f.z, face: -Math.PI / 2, top: 0.42 });
+    } else if (id === 'bench') {
+      const b = this.builds.nearest(['bench'], this.pos.x, this.pos.z, 2.4);
+      if (b) this.rest({ kind: 'bench', x: b.save.x, z: b.save.z, face: b.save.rot, top: 0.48 });
+    } else if (id === 'stool') {
+      const h = this.builds.inside(this.pos.x, this.pos.z);
+      if (!h) return;
+      const [x, z] = h.save.kind === 'cabin' ? this.builds.spot(h, 1, 0.5) : this.builds.spot(h, 0.2, -1);
+      this.rest({ kind: 'stool', x, z, face: h.save.rot + (h.save.kind === 'cabin' ? -2.2 : 0), top: h.save.kind === 'cabin' ? 0.27 : 0.5 }, 2.35);
+    } else if (id === 'listen') {
+      this.indoors = true;
+      this.audio.knock();
+    } else if (id === 'quiet') {
+      this.indoors = false;
+      this.unplug();
+      this.strum(false);
+      this.audio.knock();
+    } else if (id === 'skip') this.audio.skip();
+    else if (id === 'sit') {
       const f = this.builds.nearest(['fire'], this.pos.x, this.pos.z, 4.5);
       if (!f) return;
-      // The nearest of the three logs round the fire.
+      // The nearest free log of the three round the fire.
       let best = 0, bd = 1e9;
-      for (const a of [0, 2.1, -2.1]) {
-        const x = f.save.x + Math.sin(a + f.save.rot) * 2.15, z = f.save.z + Math.cos(a + f.save.rot) * 2.15, d = Math.hypot(x - this.pos.x, z - this.pos.z);
-        if (d < bd) { bd = d; best = a + f.save.rot; }
-      }
-      const fire = new THREE.Vector3(f.save.x, heightAt(f.save.x, f.save.z), f.save.z);
-      this.seat = { fire, x: f.save.x + Math.sin(best) * 2.2, z: f.save.z + Math.cos(best) * 2.2 };
-      this.setView('eyes');
-      this.yawT = this.yaw + Math.atan2(Math.sin(best - this.yaw), Math.cos(best - this.yaw));
-      this.pitchT = 0;
-      this.vel.set(0, 0);
+      const taken = this.company.taken(f);
+      LOGS.forEach((a, i) => {
+        const x = f.save.x + Math.sin(a + f.save.rot) * 2.15, z = f.save.z + Math.cos(a + f.save.rot) * 2.15, d = Math.hypot(x - this.pos.x, z - this.pos.z) + (taken.includes(i) ? 99 : 0);
+        if (d < bd) { bd = d; best = i; }
+      });
+      const k = LOGS[best] + f.save.rot, fire = new THREE.Vector3(f.save.x, heightAt(f.save.x, f.save.z), f.save.z);
+      this.rest({ kind: 'log', x: f.save.x + Math.sin(k) * 2.2, z: f.save.z + Math.cos(k) * 2.2, face: k + Math.PI, top: 0.41, fire, log: best });
       this.life.animals.calm = { at: fire, sit: true };
       this.life.fireside = true;
       this.ev.toast(this.env.day > 0.5 ? 'Stay as long as you like. The animals are used to you here.' : 'Keep still. The animals come to the light.');
@@ -783,7 +999,7 @@ export class World {
       this.ev.toast('You make a wish, and keep it to yourself.');
     } else if (id === 'board') {
       this.stand();
-      this.setView('eyes');
+      this.ground();
       this.boat.aboard = true;
       this.fade = 0.75;
       this.vel.set(0, 0);
@@ -806,14 +1022,38 @@ export class World {
     else if (id === 'night') this.env.waitFor(21.3);
     else if (id === 'morning') this.env.waitFor(7);
     else if (id === 'rest') {
-      this.fade = 1;
-      this.env.waitFor(6.9, true);
-      for (const t of this.save.trees) if (!this.visiting) t.growth = Math.min(1, t.growth + 0.12);
-      this.refresh();
-      this.ev.toast('Morning. The forest grew a little while you slept.');
-      this.ev.deed('sleep');
+      const h = this.builds.inside(this.pos.x, this.pos.z);
+      if (!h || this.asleep) return;
+      const cab = h.save.kind === 'cabin', [x, z] = cab ? this.builds.spot(h, -1.05, -1.82) : this.builds.spot(h, 0, -1.45);
+      this.fade = 0.8;
+      this.strum(false);
+      this.pos.x = x;
+      this.pos.z = z;
+      this.rest({ kind: 'bed', x, z, face: h.save.rot, top: 0.6 }, Math.PI + 0.35);
+      this.pitchT = this.distT > 0 ? -0.72 : 0.5;
+      this.asleep = 0.01;
     }
     this.actionIn = 0;
+  }
+  /** The night goes by: breath slows, the window turns, and then it is morning. */
+  private dream(dt: number) {
+    if (!this.asleep || this.seat?.kind !== 'bed') return;
+    const was = this.asleep;
+    this.asleep += dt;
+    if (Math.floor(was / 2.6) !== Math.floor(this.asleep / 2.6)) this.audio.snooze(false);
+    if (Math.floor(was / 2.6 + 0.5) !== Math.floor(this.asleep / 2.6 + 0.5)) this.audio.snooze(true);
+    if (this.asleep > 8.5) this.fade = Math.min(1, this.fade + dt * 1.6 * this.fade + dt * 1.1);
+    if (this.asleep < 10.5) return;
+    this.fade = 1;
+    this.env.waitFor(6.9, true);
+    for (const t of this.save.trees) if (!this.visiting) t.growth = Math.min(1, t.growth + 0.12);
+    this.indoors = false;
+    this.stand();
+    this.pitchT = this.distT > 0 ? -0.1 : 0;
+    this.company.me?.act('stretch');
+    this.refresh();
+    this.ev.toast('Morning. The forest grew a little while you slept.');
+    this.ev.deed('sleep');
   }
   /** The nearest animal in front of you that is settled enough to notice you. */
   private closest(max: number): Animal | null {
@@ -873,8 +1113,8 @@ export class World {
   /** Send up a sky lantern, and the rest of the forest answers. */
   release() {
     this.wonders.release(this.pos.x, this.pos.z, this.yaw);
-    this.setView('eyes');
-    this.pitchT = 0.12;
+    this.ground();
+    this.pitchT = this.distT > 0 ? 0.2 : 0.12;
     this.audio.plantFeeling();
     buzz('good');
   }
@@ -969,9 +1209,35 @@ export class World {
     return [...new Set(out.map((q) => q[0]))];
   }
 
+  /** Time spent here counts; so does what you do with it. */
+  private settleIn(dt: number) {
+    this.save.lived += dt;
+    this.riseIn -= dt;
+    if (this.riseIn <= 0) {
+      this.riseIn = 1;
+      if (!this.photo && !this.placing && rise(this.save, this.grown)) {
+        this.save.lanterns = Math.min(30, this.save.lanterns + 1);
+        this.audio.found();
+        buzz('good');
+        this.ev.rise();
+        this.ev.change();
+        this.store();
+      }
+    }
+    const f = this.finds.hidden(this.pos.x, this.pos.z, 13);
+    if (f && (this.glintIn -= dt) <= 0) {
+      const near = 1 - Math.hypot(f.x - this.pos.x, f.z - this.pos.z) / 13;
+      this.audio.glint(near);
+      this.glintIn = 1.1 + (1 - near) * 2.6;
+    }
+    if (this.seeking && (this.needleIn -= dt) <= 0) {
+      this.needleIn = 0.1;
+      this.lead();
+    }
+  }
   /** Small things noticed a few times a second: today's wishes. */
   private notice() {
-    if (this.visiting || !this.active || this.photo || this.film) return;
+    if (this.visiting || !this.active || this.photo || this.film || this.choosing) return;
     const h = this.env.hour, out = !this.builds.inside(this.pos.x, this.pos.z), D = this.ev.deed;
     if ((h > 4.9 && h < 7.8) || (h > 16.8 && h < 20)) if (shore(this.pos.x, this.pos.z) < 3) D('water');
     if (Math.hypot(this.pos.x - HILL.x, this.pos.z - HILL.z) < 7) D('lookout');
@@ -985,13 +1251,19 @@ export class World {
     return this.glades.find((g) => Math.hypot(g.glade.cx - this.pos.x, g.glade.cz - this.pos.z) < 3.4);
   }
   private nextAction(): Action[] {
-    if (!this.active || this.tour || this.placing || this.photo || this.film) return [];
+    if (!this.active || this.tour || this.placing || this.photo || this.film || this.choosing || this.asleep) return [];
     const wish: Action[] = this.wonders.wishFor > 0 && this.dist < 14 ? [{ id: 'wish', label: 'Make a wish' }] : [];
     if (this.boat.aboard) return [...wish, { id: 'ashore', label: 'Step ashore' }];
-    if (this.seat) return this.env.waiting ? [{ id: 'stand', label: 'Stand up' }] : [this.env.day > 0.5 ? { id: 'night', label: 'Wait for night' } : { id: 'morning', label: 'Wait for morning' }, { id: 'breathe', label: 'Breathe' }, { id: 'stand', label: 'Stand up' }];
+    const tunes: Action[] = this.audio.playing && !this.strumming ? [{ id: 'skip', label: 'Another tune' }] : [], up: Action = { id: 'stand', label: 'Stand up' };
+    if (this.seat && this.env.waiting) return [up];
+    if (this.seat?.kind === 'log') return [this.env.day > 0.5 ? { id: 'night', label: 'Wait for night' } : { id: 'morning', label: 'Wait for morning' }, { id: 'breathe', label: 'Breathe' }, ...tunes, up];
+    if (this.seat?.kind === 'stool') return [...(this.indoors ? [...tunes, { id: 'quiet' as const, label: 'Turn it off' }] : [{ id: 'listen' as const, label: 'Play music' }]), up];
+    if (this.seat) return [up, ...tunes];
+    if (this.strumming) return [{ id: 'quiet', label: 'Stop playing' }];
     if (wish.length) return wish;
     const g = this.visiting ? undefined : this.nearCairn();
     if (g?.ready) return [{ id: 'claim', label: `Claim ${g.glade.name}` }];
+    if (!this.visiting && this.finds.hidden(this.pos.x, this.pos.z, 2.2)) return [{ id: 'pick', label: 'See what this is' }];
     if (this.builds.nearest(['fire'], this.pos.x, this.pos.z, 3.6)) return [{ id: 'sit', label: 'Sit by the fire' }];
     if (this.boat.near(this.pos.x, this.pos.z)) return [{ id: 'board', label: 'Take the boat out' }];
     if (!this.visiting && this.dist < 9 && !this.apple) {
@@ -1005,7 +1277,14 @@ export class World {
         if (o.length) return o.slice(0, 2);
       }
     }
-    if (this.builds.inside(this.pos.x, this.pos.z) && (this.env.day < 0.5 || this.env.hour > 17)) return [{ id: 'rest', label: 'Sleep till morning' }];
+    if (this.builds.inside(this.pos.x, this.pos.z)) {
+      const o: Action[] = this.env.day < 0.5 || this.env.hour > 17 ? [{ id: 'rest', label: 'Sleep till morning' }] : [];
+      return [...o, { id: 'stool', label: 'Sit down' }, this.indoors ? { id: 'quiet', label: 'Turn it off' } : { id: 'listen', label: 'Play music' }];
+    }
+    if (!this.visiting && this.finds.standing('chest', this.pos.x, this.pos.z, 2) && this.save.chest !== dayKey()) return [{ id: 'chest', label: 'Look inside' }];
+    if (!this.visiting && this.finds.standing('rocker', this.pos.x, this.pos.z, 2)) return [{ id: 'rock', label: 'Sit and rock' }];
+    if (this.radio && Math.hypot(this.radio.x - this.pos.x, this.radio.z - this.pos.z) < 2.2) return [...tunes, { id: 'quiet', label: 'Pack up the radio' }];
+    if (this.builds.nearest(['bench'], this.pos.x, this.pos.z, 1.7)) return [{ id: 'bench', label: 'Sit down' }];
     return [];
   }
 
@@ -1020,6 +1299,9 @@ export class World {
     this.leaveBoat();
     this.boat.home();
     this.dropApple();
+    this.unplug();
+    this.company.part();
+    this.indoors = false;
     if (!this.visiting && to) this.store();
     const moved = to?.peer !== this.visiting?.peer || !to || !this.visiting;
     this.visiting = to;
@@ -1038,8 +1320,8 @@ export class World {
     }
     this.refresh();
     this.forest.instant = false;
+    this.ground();
     this.place(0);
-    this.setView('eyes');
     this.ev.change();
   }
   /** The visited friend changed something: show it without moving anyone. */
@@ -1066,11 +1348,11 @@ export class World {
       p.rotation.y = Math.sin(this.time * 0.7 + k) * 0.5;
       (p.children[1] as THREE.Sprite).material.opacity = 0.25 + 0.6 * U.uNight.value;
     };
-    // From outside, you are a lantern drifting along the path.
-    this.me.visible = this.dist > 1.6 && !this.photo && !this.film && !this.boat.aboard;
+    // From high up, you are a lantern drifting along the path.
+    this.me.visible = this.dist > (this.company.me ? 15 : 1.6) && !this.photo && !this.film && !this.boat.aboard;
     bob(this.me, this.pos.x, this.pos.z, 0);
     this.me.scale.setScalar(1 + Math.max(0, this.dist - 12) * 0.022);
-    const seen = new Set<string>();
+    const seen = new Set<string>(), whole = this.company.visitors(dt, this.friends, this.around());
     for (const f of this.friends) {
       seen.add(f.peer);
       let l = this.lanterns.get(f.peer);
@@ -1085,6 +1367,10 @@ export class World {
       l.z += (f.z - l.z) * k;
       l.glow = Math.max(0, l.glow - dt * 0.6);
       bob(l.root, l.x, l.z, f.peer.charCodeAt(0));
+      const p = whole.has(f.peer);
+      l.root.children[0].visible = !p || this.dist > 15;
+      l.root.children[1].visible = l.root.children[0].visible || l.glow > 0.02;
+      if (p) l.root.position.y += 0.75;
       l.root.children[1].scale.setScalar(1.7 + l.glow * 2.4);
       l.root.scale.setScalar(this.me.scale.x);
     }
@@ -1092,6 +1378,89 @@ export class World {
       this.scene.remove(l.root);
       this.lanterns.delete(id);
     }
+  }
+  private around() {
+    return { floor: (x: number, z: number) => Math.max(this.builds.floorAt(x, z), this.boat.deckAt(x, z) ?? -9), blocks: this.solid, me: this.pos, cam: this.camera.position, night: 1 - this.env.day };
+  }
+  /** You, in the world: where you stand or sit, what you look at, what you hold. */
+  private embody(dt: number) {
+    const p = this.company.me, S = this.seat, still = this.home.settings.motion === 'calm';
+    this.builds.carry = null;
+    if (!p) return;
+    const v = this.vel.length(), aboard = this.boat.aboard, seen = Math.min(this.dist, this.clip);
+    p.root.visible = seen > 0.75 && this.dist < 60 && !this.film;
+    let y = this.pos.y, x = this.pos.x, z = this.pos.z;
+    this.crouch = v > 0.4 ? 0 : Math.max(0, this.crouch - dt);
+    p.pose = aboard ? 'sit' : S ? (S.kind === 'bed' ? 'sleep' : 'sit') : this.crouch > 0.5 ? 'crouch' : 'stand';
+    p.dozing = !!S && S.kind === 'bed';
+    let face = p.heading;
+    if (this.choosing) face = this.chosen;
+    else if (aboard) {
+      face = this.boat.yaw;
+      y = this.boat.root.position.y + 0.055;
+      p.top = 0.235;
+    } else if (S) {
+      face = S.face;
+      p.top = S.top;
+    } else if (v > 0.12) face = Math.atan2(this.vel.x, this.vel.y);
+    this.leaned = S?.kind === 'rocker' ? Math.sin(this.time * 1.5) * (still ? 0.02 : 0.085) : 0;
+    p.tilt = S?.kind === 'rocker' ? 0.12 + this.leaned : 0;
+    const f = this.finds.list.find((q) => q.def.id === 'rocker');
+    if (f) f.root.rotation.z = -this.leaned;
+    p.heading += Math.atan2(Math.sin(face - p.heading), Math.cos(face - p.heading)) * (dt === 0 || aboard ? 1 : Math.min(1, dt * (S ? 4 : 9)));
+    p.hands = aboard ? this.boat.grips() : null;
+    if (this.carrying !== this.lampHeld) {
+      this.lampHeld = this.carrying;
+      const o = this.builds.prop('oillamp');
+      o.scale.multiplyScalar(FIND.lamp.scale);
+      const g = new THREE.Group();
+      g.add(o);
+      p.hold('lamp', this.carrying ? g : null);
+    }
+    // Look at the camera for a picture, at the fire when sitting by it, at an animal close by, or simply ahead.
+    const c = this.camera.position, facing = Math.cos(Math.atan2(c.x - x, c.z - z) - p.heading);
+    FILL.value += ((this.choosing ? 1 : this.photo ? 0.8 : 0.35) - FILL.value) * (dt ? Math.min(1, dt * 4) : 1);
+    p.smile = this.choosing ? 0.55 : this.photo && facing > 0.3 ? 0.7 : S ? 0.35 : 0.18;
+    if (this.choosing || (this.photo && facing > 0.2)) {
+      p.gaze = c;
+      p.attend();
+    } else if (S?.fire) p.gaze = this.gazeAt.copy(S.fire).setY(S.fire.y + 0.7);
+    else {
+      let best: Animal | null = null, bd = 9;
+      for (const a of this.life.animals.herd) {
+        const d = Math.hypot(a.pos.x - x, a.pos.z - z);
+        if (d < bd) { bd = d; best = a; }
+      }
+      if (best) p.gaze = this.gazeAt.copy(best.pos).setY(best.pos.y + 0.8);
+      else p.gaze = S || this.dist < 0.1 ? null : this.gazeAt.set(x - Math.sin(this.yaw) * 9, y + 1.5 + this.pitch * 4, z - Math.cos(this.yaw) * 9);
+    }
+    p.root.position.set(x, y, z);
+    p.update(dt, aboard || S ? 0 : v);
+    if (this.carrying) this.builds.carry = this.hand.set(-0.27, 1, 0.45).applyAxisAngle(this.upY, p.heading).add(p.root.position);
+  }
+  private lampHeld = false;
+  private hand = new THREE.Vector3();
+  private upY = new THREE.Vector3(0, 1, 0);
+  private gazeAt = new THREE.Vector3();
+  private get chosen() {
+    return Math.atan2(U.uSunDir.value.x, U.uSunDir.value.z) + 0.75;
+  }
+  /** Music: by any fire, in a hut when asked for, from the radio, or from your own hands. */
+  private tunes(): number {
+    const R = this.radio, d = R ? Math.hypot(R.x - this.pos.x, R.z - this.pos.z) : 99, hut = this.indoors && !!this.builds.inside(this.pos.x, this.pos.z);
+    if (this.indoors && !hut) this.indoors = false;
+    const fire = Math.min(1, this.builds.fireNear * 2.2), box = hut ? 1 : Math.max(0, 1 - Math.max(0, d - 2) / 16);
+    const near = this.strumming ? 1 : Math.max(fire, box);
+    this.audio.music(this.active && !this.choosing && near > 0.04, !this.strumming && box > fire);
+    return near * (0.55 + 0.45 * (1 - Math.min(1, Math.max(0, this.dist - 8) / 40)));
+  }
+  /** What the compass leads to: something hidden, a cairn that is ready, or whoever is about. */
+  private lead() {
+    const P = this.pos, f = this.finds.hidden(P.x, P.z), g = this.glades.find((q) => q.ready), a = this.life.animals.herd.filter((q) => !q.gone).sort((p, q) => p.pos.distanceTo(P) - q.pos.distanceTo(P))[0];
+    const t = f ? { x: f.x, z: f.z, n: 'Something hidden' } : g ? { x: g.glade.cx, z: g.glade.cz, n: `${g.glade.name} is ready` } : a ? { x: a.pos.x, z: a.pos.z, n: a.kin?.name || { deer: 'A deer', stag: 'The stag', fox: 'The fox' }[a.kind] } : null;
+    if (!t) return this.ev.needle({ angle: 0, text: 'Nothing waiting just now' });
+    const dx = t.x - P.x, dz = t.z - P.z, angle = this.yaw - Math.atan2(-dx, -dz);
+    this.ev.needle({ angle, text: `${t.n} · ${Math.max(1, Math.round(Math.hypot(dx, dz) / 0.75))} paces` });
   }
   /** A friend waved: their lantern flares. */
   flare(peer: string) {
@@ -1123,7 +1492,7 @@ export class World {
       }
       for (const f of this.friends) {
         const l = this.lanterns.get(f.peer);
-        if (l) at(f.peer, l.x, l.root.position.y + 0.45 * l.root.scale.x, l.z, f.name, '', 'friend', Math.min(1, Math.max(0.35, 1.6 - Math.hypot(l.x - this.camera.position.x, l.z - this.camera.position.z) / 60)));
+        if (l) at(f.peer, l.x, l.root.position.y + (l.root.children[0].visible ? 0.45 * l.root.scale.x : -0.2), l.z, f.name, '', 'friend', Math.min(1, Math.max(0.35, 1.6 - Math.hypot(l.x - this.camera.position.x, l.z - this.camera.position.z) / 60)));
       }
     }
     if (out.length || this.labelled) this.ev.labels(out);
@@ -1188,7 +1557,7 @@ export class World {
       this.keys.add(e.code);
       if (/^(Key[WASD]|Arrow)/.test(e.code)) {
         this.stopTour();
-        this.stand();
+        if (!this.asleep) this.stand();
         this.wholeT = 0;
       }
     });
@@ -1247,38 +1616,63 @@ export class World {
     this.tip *= Math.exp(-dt * 4);
     this.yaw += (this.yawT - this.yaw) * ease(20);
     this.pitch += (this.pitchT - this.pitch) * ease(this.dist > 0.1 || this.distT > 0 ? 5 : 20);
-    // Indoors the camera would only see the roof, so step back into your own eyes.
-    const want = this.distT < 12 && this.builds.inside(P.x, P.z) ? 0 : this.distT;
+    // Indoors the camera stays in the room with you.
+    const hut = this.builds.inside(P.x, P.z), want = hut && this.distT < 12 ? (this.company.me ? Math.min(this.distT, 2.5) : 0) : this.distT;
     this.dist += (want - this.dist) * ease(3.4);
     if (want === 0 && this.dist < 0.03) this.dist = 0;
     this.whole += (this.wholeT - this.whole) * ease(3);
     const wide = Math.min(1, Math.max(0, (this.dist - 13) / 28));
     this.aerial = wide * wide * (3 - 2 * wide);
     U.uAerial.value = this.aerial;
-    U.uLens.value = this.dist < 1.5 ? 0 : Math.min(17, this.dist * (this.placing ? 1.05 : 0.85));
+    U.uLens.value = this.dist < 1.5 ? 0 : this.dist < 6 && !this.placing ? this.dist * 0.42 : Math.min(17, this.dist * (this.placing ? 1.05 : 0.85));
 
     const gy = this.boat.aboard ? POND.level + 0.12 : Math.max(this.builds.floorAt(P.x, P.z), this.boat.deckAt(P.x, P.z) ?? -9);
     P.y += (gy - P.y) * (dt === 0 ? 1 : Math.min(1, dt * 14));
     const still = this.home.settings.motion === 'calm';
-    const near = still ? 0 : Math.max(0, 1 - this.dist / 1.5);
+    const near = still ? 0 : Math.max(0, 1 - this.dist / 1.5), close = Math.min(1, this.dist / 2) * (1 - Math.min(1, Math.max(0, this.dist - 5) / 6));
     const breathe = Math.sin(this.time * 0.9) * 0.006;
-    this.eye += ((this.seat || this.boat.aboard ? 1.02 : 1.62) - this.eye) * ease(3);
+    this.eye += ((this.choosing ? 1.27 : this.seat?.kind === 'bed' ? 0.85 : this.seat || this.boat.aboard ? 1.05 : 1.62) - this.eye) * ease(3);
     this.look.set(P.x, P.y + this.eye + (breathe + Math.sin(this.bob * 2) * 0.022) * near, P.z).lerp(this.centre, this.whole);
-    const cp = Math.cos(this.pitch);
-    cam.position.set(this.look.x + Math.sin(this.yaw) * cp * this.dist, this.look.y - Math.sin(this.pitch) * this.dist, this.look.z + Math.cos(this.yaw) * cp * this.dist);
-    let pitch = this.pitch;
-    if (this.dist > 0.2) {
+    if (this.seat?.kind === 'bed') {
+      this.look.x += Math.cos(this.seat.face) * 0.3 * close;
+      this.look.z -= Math.sin(this.seat.face) * 0.3 * close;
+    }
+    // Walking behind yourself, look a little past your shoulder.
+    const shoulder = this.choosing || this.seat ? 0 : 0.34 * close * (this.home.settings.hand === 'right' ? -1 : 1);
+    this.look.x += Math.cos(this.yaw) * shoulder;
+    this.look.z -= Math.sin(this.yaw) * shoulder;
+    const cp = Math.cos(this.pitch), dx = Math.sin(this.yaw) * cp, dy = -Math.sin(this.pitch), dz = Math.cos(this.yaw) * cp;
+    let d = this.dist, pitch = this.pitch;
+    if (d > 0.3 && d < 12 && !this.placing) {
+      // Nothing solid comes between you and the camera.
+      const room = this.clear(dx, dy, dz, d, hut);
+      this.clip = room < this.clip ? this.clip + (room - this.clip) * ease(18) : this.clip + (room - this.clip) * ease(2.5);
+      d = Math.min(d, this.clip);
+    } else this.clip = Math.max(d, 9);
+    cam.position.set(this.look.x + dx * d, this.look.y + dy * d, this.look.z + dz * d);
+    if (d > 6) {
       // Ride over rising ground and keep looking at the same spot.
       const floor = heightAt(cam.position.x, cam.position.z) + 0.5;
       if (cam.position.y < floor) {
         cam.position.y = floor;
-        pitch = Math.atan2(this.look.y - floor, cp * this.dist);
+        pitch = Math.atan2(this.look.y - floor, cp * d);
       }
     }
     cam.rotation.set(pitch, this.yaw, Math.cos(this.bob) * 0.0035 * near, 'YXZ');
     cam.updateMatrixWorld();
   }
   private eye = 1.62;
+  /** How far back the camera can go before a wall, a trunk or the ground is in the way. */
+  private clear(dx: number, dy: number, dz: number, max: number, hut: Live | null): number {
+    const near = this.trunks.filter(([x, z, r]) => r > 0.12 && Math.hypot(x - this.look.x, z - this.look.z) < max + r + 0.4);
+    for (let t = 0.3; t < max; t += 0.12) {
+      const x = this.look.x + dx * t, y = this.look.y + dy * t, z = this.look.z + dz * t;
+      if (y < (hut ? hut.y + 0.5 : heightAt(x, z) + 0.28) || (hut && y > hut.y + 2.35)) return t - 0.12;
+      if (hut ? !this.builds.airy(hut, x, z) : !!this.builds.inside(x, z)) return t - 0.12;
+      if (!hut) for (const [a, b, r] of near) if (Math.hypot(a - x, b - z) < r + 0.14) return Math.max(0.9, t - 0.12);
+    }
+    return max;
+  }
 
   private walk(dt: number) {
     let x = this.moveX, y = this.moveY;
@@ -1289,7 +1683,7 @@ export class World {
     const mag = Math.min(1, Math.hypot(x, y));
     // An unhurried stroll; pushing the stick to its edge breaks into a jog.
     // Seen from high up, the same push covers more ground.
-    const speed = (mag > 0.96 ? 4 : 2.2 * mag) * (1 + Math.min(2.2, Math.max(0, this.dist - 12) / 26));
+    const speed = this.choosing || this.asleep ? 0 : (mag > 0.96 ? 3.9 : 1.9 * mag) * (1 + Math.min(2.2, Math.max(0, this.dist - 12) / 26));
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), l = Math.hypot(x, y) || 1;
     let tx = ((-s * y + c * x) / l) * speed, tz = ((-c * y - s * x) / l) * speed;
     const g = this.guide(dt);
@@ -1351,7 +1745,7 @@ export class World {
       this.stepPhase += dt * v * 0.68;
       if (Math.floor(this.stepPhase) !== before) {
         this.paces++;
-        this.audio.footstep(deck ? 'wood' : sh < 0.25 ? 'water' : this.builds.onFloor(nx, nz) ? 'wood' : sh < 1.4 ? 'sand' : this.trunks.some((o) => Math.hypot(o[0] - nx, o[1] - nz) < 3) ? 'leaves' : 'grass', v > 3);
+        if (!this.company.me) this.footfall();
         if (sh > 1 && !this.visiting) this.tread();
       }
       if (this.save.tutorial < 1 && this.stepPhase > 6) {
@@ -1359,6 +1753,12 @@ export class World {
         this.ev.change();
       }
     }
+  }
+
+  private footfall() {
+    const { x, z } = this.pos, sh = shore(x, z);
+    if (this.boat.aboard || this.seat) return;
+    this.audio.footstep(this.boat.deckAt(x, z) !== null || this.builds.onFloor(x, z) ? 'wood' : sh < 0.25 ? 'water' : sh < 1.4 ? 'sand' : this.trunks.some((o) => Math.hypot(o[0] - x, o[1] - z) < 3) ? 'leaves' : 'grass', this.vel.length() > 2.8);
   }
 
   private draw() {
@@ -1384,7 +1784,7 @@ export class World {
     this.last = now;
     this.time += dt;
     U.uTime.value = this.time;
-    this.fade += (0 - this.fade) * Math.min(1, dt * 1.6);
+    if (!(this.asleep > 8.5)) this.fade += (0 - this.fade) * Math.min(1, dt * 1.6);
 
     // Hold a steady frame rate on slower phones: trade resolution first, then detail.
     if (raw < 0.5) this.frameAcc += raw;
@@ -1409,6 +1809,8 @@ export class World {
     const cast = this.film ? this.roll(dt) : this.save.trees;
     if (this.active && !this.photo && !this.film) {
       this.walk(dt);
+      this.dream(dt);
+      if (!this.visiting && !this.choosing) this.settleIn(dt);
       let changed = false, growing = false;
       for (const t of this.visiting ? [] : this.save.trees) {
         if (t.growth >= 1) continue;
@@ -1427,14 +1829,18 @@ export class World {
         if (changed) this.ev.change();
       }
     }
+    this.embody(dt);
     this.place(dt);
+    const hearth = this.builds.nearest(['fire'], this.pos.x, this.pos.z, 40);
+    this.company.fireside(this.photo ? 0 : dt, this.around(), this.film || this.visiting ? null : hearth, this.seat?.log ?? null, this.audio.strings && !this.strumming);
+    this.finds.update(this.pos);
     this.moveGhost();
     // Wide views need shadows over the whole forest; stepping the size keeps them from swimming.
     const wide = this.aerial > 0.02 ? Math.min(100, Math.ceil(Math.max(this.spec.extent, this.dist * 0.95) / 12) * 12) : this.spec.extent;
     this.setShadowExtent(wide);
     this.env.placeSun(this.look, wide);
     if (!this.film) this.forest.setFocus(this.look, cast, dt, this.aerial > 0.12);
-    if (!this.seat) {
+    if (!this.seat?.fire) {
       const b = this.builds.nearest(['basket'], this.pos.x, this.pos.z, 32);
       this.life.animals.calm = b ? { at: b.root.position, sit: false } : null;
     }
@@ -1461,12 +1867,13 @@ export class World {
     this.pond.setRain(this.env.rain);
     const w = this.env.weights();
     const near = [...this.save.trees, ...this.forest.wild].filter((t) => Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < 26);
-    this.air.update(this.builds.inside(this.pos.x, this.pos.z) && this.dist < 1 ? 0 : this.env.rain, this.env.day, this.env.cloud, w, Math.min(1, near.filter((t) => !MOOD_BY_ID[t.mood].conifer).length / 4), Math.min(1, near.filter((t) => t.mood === 'love').length / 2));
+    this.air.update(this.builds.inside(this.pos.x, this.pos.z) && this.dist < 12 ? 0 : this.env.rain, this.env.day, this.env.cloud, w, Math.min(1, near.filter((t) => !MOOD_BY_ID[t.mood].conifer).length / 4), Math.min(1, near.filter((t) => t.mood === 'love').length / 2));
 
     const grown = this.grown;
     this.audio.update(dt, {
       day: this.env.day, hour: this.env.hour, trees: Math.min(1, near.length / 9), birds: grown >= 4 ? 1 : grown >= 1 ? 0.5 : 0.25, crickets: grown >= 2,
       water: Math.max(0, 1 - Math.max(0, shore(this.pos.x, this.pos.z)) / 16), rain: this.env.rain, wind: U.uWind.value, fire: this.builds.fireNear,
+      firePan: this.builds.fireAt ? Math.sin(this.yaw - Math.atan2(this.pos.x - this.builds.fireAt.x, this.pos.z - this.builds.fireAt.z)) : 0, inside: !!this.builds.inside(this.pos.x, this.pos.z) && this.dist < 12, music: this.tunes(),
     });
 
     // Name the tree you are standing in front of.
@@ -1476,7 +1883,7 @@ export class World {
       this.camera.getWorldDirection(this.fwd);
       let best: TreeSave | null = null, bs = 0.88;
       if (this.tour) best = this.tour.wait > 0 ? this.tour.list[this.tour.i] : null;
-      else if (this.dist < 9 && !this.visiting && !this.seat && !this.placing && !this.boat.aboard) for (const t of this.save.trees) {
+      else if (this.dist < 9 && !this.visiting && !this.seat && !this.placing && !this.boat.aboard && !this.choosing) for (const t of this.save.trees) {
         this.v.set(t.x - this.pos.x, 0, t.z - this.pos.z);
         const d = this.v.length();
         if (d > 7.5 || d < 0.2) continue;

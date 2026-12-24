@@ -43,6 +43,7 @@ export function today(s: Save, grown: number): Save['day'] {
 }
 /** Note a deed. Returns what it changed. */
 export function deed(s: Save, d: Deed, grown: number): 'none' | 'one' | 'all' {
+  if (!s.ever.includes(d)) s.ever.push(d);
   const t = today(s, grown);
   if (!t.ids.includes(d) || t.done.includes(d)) return 'none';
   t.done.push(d);

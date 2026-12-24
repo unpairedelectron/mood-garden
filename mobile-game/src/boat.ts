@@ -183,6 +183,12 @@ export class Boat {
     });
     this.wake.value.set(this.x, this.z, Math.min(1, this.speed));
   }
+  /** Where the rower holds the oars, left and right. */
+  grips(): [THREE.Vector3, THREE.Vector3] {
+    this.root.updateMatrixWorld(true);
+    const at = (o: THREE.Group, s: number) => o.localToWorld(new THREE.Vector3(-s * 0.4, 0.02, 0));
+    return [at(this.oars[1], 1), at(this.oars[0], -1)];
+  }
   /** Dry land beside the jetty, for stepping ashore. */
   static ashore(): [number, number] {
     return [JETTY.x, JETTY.z];
