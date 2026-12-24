@@ -10,7 +10,7 @@ safer: the others are also about moods, and similar names can bring complaints.
 | Name (Apple and Google) | Mood Garden: Quiet Forest | 30 |
 | Subtitle (Apple) | Plant a feeling, walk a forest | 30 |
 | Short description (Google) | Plant how you feel. Grow a lifelike forest, and walk through it in peace. | 80 |
-| Keywords (Apple) | calm,relax,nature,trees,animals,cozy,peaceful,camping,night,journal,breathe,feelings,offline,deer | 100 |
+| Keywords (Apple) | calm,relax,nature,trees,animals,cozy,peaceful,camping,explore,journal,open world,offline,deer | 100 |
 | Category | Games, Simulation (second: Casual) | |
 | Price | Free, no purchases | |
 
@@ -22,8 +22,13 @@ Joy becomes a golden oak. Calm becomes a wide shade tree. Sorrow becomes an old 
 Every tree keeps the words you planted it with, and keeps growing while you are away.
 
 WALK AS SOMEONE
-Choose from twelve people, each with a name and an unhurried face. Walk behind them, or see through their eyes.
+Choose from twelve people, each with a name and an unhurried face. Nine more can join them as you make friends. Walk behind them, or see through their eyes.
 Put on headphones, a shawl, a scarf or a flower crown.
+
+FOLLOW A TRAIL
+Your forest is only the beginning. Walk out to a waterfall with something behind it, a farm with a door that is never
+locked, a lake, warm springs, a ring of singing stones. Meet the people who live there, carry a parcel between
+them, and fill in the map as you go. Fifteen wonders are hidden along the way. Nobody will point them out.
 
 WALK IN IT
 Real trees, stones and ground, scanned from nature. Morning mist, long evening light, rain, three seasons, and

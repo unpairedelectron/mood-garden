@@ -52,6 +52,7 @@ and build number in Xcode.
 - [ ] Walking and turning with two thumbs; pinch out to the sky and back
 - [ ] Smooth after ten minutes, and the phone is not hot (try Settings, Battery, Saver)
 - [ ] Faces, hands and hair look right close up; choosing between people is quick
+- [ ] Walk out to two places and back: no stutter on the way, and the phone does not reload the game
 - [ ] By the fire: the crackle is clear, music sits under it, neither is harsh on a phone speaker
 - [ ] Sound plays, stops when you leave the app or take a call, and comes back
 - [ ] Photo: take, share, save to the photo library

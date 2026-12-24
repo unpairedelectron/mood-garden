@@ -99,6 +99,9 @@ export class Person {
   gaze: THREE.Vector3 | null = null;
   /** Left and right hand reach for these, in the world (oars, a lamp). */
   hands: [THREE.Vector3 | null, THREE.Vector3 | null] | null = null;
+  /** The ground under the feet while seated; null when they hang free. */
+  sole: ((x: number, z: number) => number) | null = null;
+  private planted = 0;
   /** Height of whatever is being sat on or lain on, above the feet. */
   top = 0.5;
   /** Leaning back in a rocking chair. */
@@ -317,11 +320,14 @@ export class Person {
     this.neck(dt, soft);
     if (this.pose === 'sleep') this.settle();
     const drop = this.drop + this.bent * 0.2;
+    this.planted += ((this.sole && this.pose === 'sit' && this.top >= 0.35 ? 1 : 0) - this.planted) * r;
     if (this.crossed > 0.02 && this.pose !== 'sleep') this.cross();
-    else if (drop > 0.01 && this.pose !== 'sleep') for (const side of ['L', 'R'] as const) {
+    else if ((drop > 0.01 || this.planted > 0.01) && this.pose !== 'sleep') for (const side of ['L', 'R'] as const) {
       // Sitting lower or higher than the actor did: keep the soles on the floor.
       const f = this.bones[`${side}_Foot`], keep = f.getWorldQuaternion(new THREE.Quaternion()), to = f.getWorldPosition(new THREE.Vector3());
       to.y += drop;
+      // Whatever the ground does in front of the seat, the feet rest on it.
+      if (this.planted > 0.01 && this.sole) to.y += (this.sole(to.x, to.z) + Math.min(0.125, Math.max(0.1, to.y - this.root.position.y)) - to.y) * this.planted;
       // A knee bends forward when walking low, and up when seated.
       this.limb(side, 'Thigh', 'Calf', 'Foot', to, this.dir(side === 'L' ? 0.12 : -0.12, this.bent > 0.05 ? 0.1 : 1, this.bent > 0.05 ? 1 : 0.8), 1);
       f.quaternion.copy(f.parent!.getWorldQuaternion(Q).invert().multiply(keep));

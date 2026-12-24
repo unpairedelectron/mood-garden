@@ -1708,7 +1708,11 @@ export class World {
       if (best) p.gaze = this.gazeAt.copy(best.pos).setY(best.pos.y + 0.8);
       else p.gaze = S || this.dist < 0.1 ? null : this.gazeAt.set(x - Math.sin(this.yaw) * 9, y + 1.5 + this.pitch * 4, z - Math.cos(this.yaw) * 9);
     }
-    p.root.position.set(x, y, z);
+    const rests = !!S && S.kind !== 'swing' && !aboard;
+    p.sole = rests ? this.foot : null;
+    if (S?.kind === 'log' && S.fire) this.seatY += (heightAt(S.fire.x, S.fire.z) - this.pos.y - this.seatY) * (dt ? Math.min(1, dt * 5) : 1);
+    else this.seatY += -this.seatY * (dt ? Math.min(1, dt * 8) : 1);
+    p.root.position.set(x, y + this.seatY, z);
     if (S?.kind === 'swing') {
       this.beyond.sway(this.hand);
       p.root.position.add(this.hand);
@@ -1992,6 +1996,9 @@ export class World {
   }
   private eye = 1.62;
   private lofty = 0;
+  /** How far the seat is from the ground you walked in on. */
+  private seatY = 0;
+  private foot = (x: number, z: number) => Math.max(this.builds.floorAt(x, z), this.deckAt(x, z) ?? -9);
   /** How far back the camera can go before a wall, a trunk or the ground is in the way. */
   private clear(dx: number, dy: number, dz: number, max: number, hut: Live | null): number {
     const near = (this.beyond.up ? [] : [...this.trunks, ...this.stone]).filter(([x, z, r]) => r > 0.12 && !(this.doings.closer && Math.hypot(x - this.pos.x, z - this.pos.z) < 1.2) && Math.hypot(x - this.look.x, z - this.look.z) < max + r + 0.4);

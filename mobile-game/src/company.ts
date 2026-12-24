@@ -15,7 +15,7 @@ export const POSES = ['stand', 'sit', 'floor', 'sleep', 'sleep'] as const;
 const pickOne = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 export const LOGS = [0, 2.1, -2.1];
 interface Around { floor: (x: number, z: number) => number; blocks: [number, number, number][]; me: THREE.Vector3; cam: THREE.Vector3; night: number }
-interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number }
+interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number; y?: number }
 interface Shown { who: PersonId; p: Person | null; x: number; z: number; v: number; wear: string }
 /** Someone out for a walk in your forest by day. */
 export interface Wanderer { p: Person; x: number; z: number; tx: number; tz: number; state: 'walk' | 'look' | 'go'; t: number; life: number; greeted: boolean; along: boolean; /** Seconds they will stand and give you their time. */ stay: number }
@@ -256,7 +256,11 @@ export class Company {
         p.gaze = me ? this.meHead(a) : this.v.set(f.x, a.floor(f.x, f.z) + 0.6, f.z);
         p.smile = me ? 0.6 : 0.3;
       } else p.gaze = null;
-      p.root.position.set(g.x, a.floor(g.x, g.z), g.z);
+      // The logs lie level with the fire, whatever the ground does beyond them.
+      p.sole = g.stage === 'sit' ? a.floor : null;
+      const y = a.floor(g.x, g.z), log = g.stage === 'sit' ? a.floor(f.x, f.z) : y;
+      g.y = g.y === undefined ? y : g.y + (log - g.y) * Math.min(1, dt * (g.stage === 'sit' ? 3 : 12));
+      p.root.position.set(g.x, g.y, g.z);
       p.update(dt, speed);
     }
   }

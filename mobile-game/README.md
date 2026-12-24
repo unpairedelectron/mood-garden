@@ -5,7 +5,7 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 
 ## How it plays
 
-0. **Choose who you are.** Twelve people to walk as, each with a name. You see them from behind as you walk, or switch to
+0. **Choose who you are.** Twelve people to walk as, each with a name, and nine more once you have befriended them. You see them from behind as you walk, or switch to
    their eyes in Settings. Change any time from the menu.
 1. **Tap Plant** and say how you feel, with a few words if you like. A tree goes in a few paces ahead.
 
@@ -68,6 +68,14 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 16. **Look after things.** Water a young tree, lay a hand on an old one, stop to smell a flower.
 17. **Wear what you like.** Headphones (which play anywhere), a knitted hat, a sun hat, a flower crown, glasses, a shawl or a
     scarf in four colours (`src/wearing.ts`, `src/wear.ts`). Friends see it too.
+18. **Walk out of your forest.** Trails lead to eight places beyond it: Silver Falls, the Watchtower, Linden Farm, the
+    Singing Stones, Lantern Camp, Warm Springs, Long Lake and Grandmother Tree (`src/places.ts` lists them, `src/beyond.ts`
+    builds them). Each has something to do: climb, swing, skim a stone, feed the hens, lie in the hay, play the stones.
+19. **Meet the neighbours.** Nine people live out there. Talk four times and you are friends, and can then walk as them. They
+    give you parcels to carry to each other, and one of them has lost a dog.
+20. **Come across hidden wonders.** Fifteen of them, with a hint each and nothing to point them out.
+21. **Read the map** (menu, or the Map button when you are out). It is inked in as you go (`src/map.ts`). A place you have
+    found can be walked to in one step; for any other, the needle shows the way.
 
 Nobody runs: a walk is about 1 metre a second, creeping half that.
 
@@ -89,7 +97,7 @@ and support pages, and screenshots. `node tools/icons.mjs` makes every icon and 
 ## Tests
 
 `npm test` checks saves, backups, forest codes and daily wishes. `npm run test:flow` plays the game in a phone-sized
-browser with real touches: camera, choosing a person, levels and keepsakes, the fireside, building, claiming, friends, boat, animals, pictures, film
+browser with real touches: camera, choosing a person, every trail, place, neighbour and hidden wonder, levels and keepsakes, the fireside, building, claiming, friends, boat, animals, pictures, film
 and backups.
 `npm run build && npm run test:app` runs the built app through Capacitor's own bridge with a pretend phone behind it.
 
@@ -147,6 +155,7 @@ src/
 ├── env.ts       # time, weather, seasons, sky, shared lighting for every material
 ├── forest.ts    # trees near and far, undergrowth, grass
 ├── people.ts    # bodies, faces, poses, hands; cast.ts lists who they are; company.ts seats them by the fire
+├── places.ts    # what lies beyond your forest; beyond.ts builds it, farm.ts its animals, map.ts draws the map
 ├── levels.ts, finds.ts, tunes.ts
 ├── animals.ts   # deer, stag, fox, songbirds
 ├── wonders.ts   # rainbows, northern lights, shooting stars, sky lanterns
@@ -183,6 +192,11 @@ belfast_sunset, qwantani_moon_noon (pure sky versions).
 
 Sofa, cushions, hats and tools, Poly Haven, CC0: painted_wooden_sofa, throw_pillows_01, fishermans_hat, watering_can_metal_01,
 pot_enamel_01, hatchet; cloth knitted_fleece, rough_linen, wool_boucle.
+
+Out beyond, Poly Haven, CC0: namaqualand_cliff_02, namaqualand_boulder_05, chess_set, korean_public_payphone_01,
+vintage_grandfather_clock_01, garden_gnome, rubber_duck_toy, concrete_cat_statue, Television_01, dutch_ship_medium,
+wooden_bucket_02, wooden_ladder, wooden_picnic_table, wooden_crate_01, carrot_cake, horse_statue_01, spinning_wheel_01,
+wooden_axe_03. The horse, donkey, sheep, hens, ducks and beagle are from the Microsoft Rocketbox library too.
 
 Keepsakes, Poly Haven, CC0. People: Microsoft Rocketbox Avatar Library, © 2020 Microsoft, MIT License (full text in the
 game under Settings, Credits). Instruments: VSCO 2 Community Edition, Versilian Studios, CC0. Fire (ezwa) and summer night
