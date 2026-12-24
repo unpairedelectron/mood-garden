@@ -510,6 +510,7 @@ function showActions(list: Action[]) {
   const box = $('#actions');
   box.innerHTML = list.map((a, i) => `<button class="${i ? '' : 'is-main'}" data-act="${a.id}">${esc(a.label)}</button>`).join('');
   box.classList.toggle('is-on', list.length > 0);
+  ui.classList.toggle('is-boat', world.boat.aboard);
 }
 const tags = new Map<string, HTMLElement>();
 function showLabels(list: Label[]) {

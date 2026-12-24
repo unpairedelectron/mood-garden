@@ -525,6 +525,7 @@ export class World {
   startTour() {
     const list = [...this.save.trees].sort((a, b) => a.planted - b.planted);
     if (!list.length) return;
+    this.leaveBoat();
     this.setView('eyes');
     this.stand();
     // A long history is sampled evenly, always ending with the newest tree.
@@ -660,6 +661,7 @@ export class World {
   // -------------------------------------------------------- huts and glades
   startBuild(kind: BuildKind) {
     if (this.visiting) return;
+    this.leaveBoat();
     this.stand();
     this.placing = { kind, turn: 0, x: 0, z: 0, ok: false };
     this.builds.setGhost(kind);
@@ -1377,7 +1379,7 @@ export class World {
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
     const saver = this.home.settings.power === 'saver', raw = (now - this.last) / 1000;
-    if (raw < (saver ? 1 / 33 : 1 / 75)) return; // no faster than needed: it keeps the phone cool
+    if (raw < (saver ? 1 / 33 : 1 / 95)) return; // 60, 90 or 30 a second; no faster than needed: it keeps the phone cool
     const dt = Math.min(0.05, raw);
     this.last = now;
     this.time += dt;

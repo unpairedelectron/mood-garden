@@ -597,3 +597,4 @@ button { cursor: pointer; }
 #ui.is-right.is-visiting .visit { left: 14px; right: 160px; }
 #ui.is-breath .toast { top: calc(var(--safe-t) + 24px); bottom: auto; }
 .tiles button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+#ui.is-boat :is(.plant, .build, .coach) { opacity: 0 !important; pointer-events: none; visibility: hidden; }

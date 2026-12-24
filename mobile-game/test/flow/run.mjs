@@ -68,7 +68,7 @@ T.boat=async()=>{const p=await open(mk(14),false,'hour=16.5');
  await p.evaluate(()=>{const w=__world;w.setMove(0,1);for(let k=0;k<12;k++){w.yaw=k*.52;for(let i=0;i<25;i++){w.walk(.05);if(w.boat.deckAt(w.pos.x,w.pos.z)===null&&Math.hypot(w.pos.x+27,w.pos.z+31)<9)throw new Error('walked into the pond')}}w.setMove(0,0)});ok('the jetty keeps you dry',true);
  await p.evaluate(()=>__world.act('board'));await wait(400);
  ok('rows about without running aground',await p.evaluate(()=>{const b=__world.boat,x=b.x,z=b.z;let far=0;for(let i=0;i<9000;i++){const a=Math.floor(i/300)*1.9;b.row(1/30,Math.sin(a),Math.cos(a));if(!Number.isFinite(b.x+b.z)||Math.hypot(b.x+27,b.z+31)>22)return false;far=Math.max(far,Math.hypot(b.x-x,b.z-z))}return far>8}));
- await wait(700);await p.tap('[data-act=ashore]');await wait(400);ok('back on land',await p.evaluate(()=>!__world.boat.aboard));};
+ await wait(700);ok('no planting from the boat',await p.evaluate(()=>getComputedStyle(document.querySelector('.plant')).visibility==='hidden'));await p.tap('[data-act=ashore]');await wait(400);ok('back on land',await p.evaluate(()=>!__world.boat.aboard));};
 T.animals=async()=>{const p=await open(mk(16));
  await p.evaluate(()=>{const w=__world,h=w.life.animals;h.clear();h.summon('deer',w.pos.x-Math.sin(w.yaw)*6,w.pos.z-Math.cos(w.yaw)*6);window.a=h.herd.at(-1);a.pos.set(w.pos.x-Math.sin(w.yaw)*6,0,w.pos.z-Math.cos(w.yaw)*6);a.leaving=false});
  const feed=()=>p.evaluate(()=>{const w=__world;w.offer(a);const t=a.kin.trust;for(let i=0;i<1500&&a.hungry;i++)a.update(1/30,w.pos,0,[],null);return a.kin.trust===t+1});

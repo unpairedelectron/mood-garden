@@ -37,7 +37,8 @@ export async function restore(key: string) {
   try {
     if (localStorage.getItem(key)) return;
     const { Preferences } = await import('@capacitor/preferences');
-    const { value } = await Preferences.get({ key });
+    // Never let a silent system keep the game from starting.
+    const { value } = await Promise.race([Preferences.get({ key }), new Promise<{ value: null }>((r) => window.setTimeout(() => r({ value: null }), 4000))]);
     if (value) localStorage.setItem(key, value);
   } catch {
     /* start with what there is */

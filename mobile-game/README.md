@@ -45,11 +45,33 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 9. **Visit friends.** Set your forest to Open and people viewing the same hosted page can walk in it with you and
    wave. Or swap forest codes, which work anywhere. Visitors cannot change anything.
 
-From the menu: **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
+10. **Make friends with the animals.** Offer an apple and keep still. After two, name them; after four, they walk with you.
+11. **Take the boat out** from the jetty on the pond.
+12. **Look up.** Rainbows after rain, shooting stars, and the northern lights on some clear nights.
+13. **Fill the field guide.** Seventeen pages, each filled by photographing the real thing in your forest. Pictures are
+    kept in an album on the device.
+14. **Three small wishes a day** (tap the tree count). All three earn a sky lantern to release after dark. No streaks.
+
+From the menu: **Watch it grow** plays your forest from its first tree as a short film you can share where the device can
+record it. By a fire, **Breathe** guides a slow minute. **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
 zoom and take a picture. **Your year** shows what you have felt month by month, and still counts trees you let go.
+
+Settings has text size, reduced movement, left or right stick, look speed, vibration, a battery saver, and backups to a file.
 
 Saves live on the device. Nothing is sent anywhere until you set your forest to Open or copy its code. What is
 shared is tree kinds and places, buildings, glades, forest name and nickname, never the notes on your trees.
+
+## The iOS and Android apps
+
+`ios/` and `android/` wrap the same build with Capacitor. `npm run app` (Node 24 or newer) builds the game into both.
+Everything for the stores is in `store/`: `RELEASE.md` (steps, and what only the owner can do), `listing.md`, the privacy
+and support pages, and screenshots. `node tools/icons.mjs` makes every icon and launch image from `tools/art`.
+
+## Tests
+
+`npm test` checks saves, backups, forest codes and daily wishes. `npm run test:flow` plays the game in a phone-sized
+browser with real touches: camera, building, claiming, friends, boat, animals, pictures, film and backups.
+`npm run build && npm run test:app` runs the built app through Capacitor's own bridge with a pretend phone behind it.
 
 ## Run it
 
@@ -83,7 +105,7 @@ URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear
 ### Limits
 
 - Frame rate has only been measured in a software renderer, never on a phone. One frame costs roughly 0.5 to
-  0.9 million triangles and 250 to 280 draw calls depending on quality.
+  0.9 million triangles and 250 to 370 draw calls at eye level, and up to 1.3 million and 560 from the sky.
 - Live visits need the hosted copy (Claude artifact), whose page provides the shared room. Elsewhere, only forest
   codes work. They have been tested with two browser pages and a stand-in room, not with real players.
 - Leaves very close to your face dissolve rather than turning blurry.
@@ -99,6 +121,9 @@ src/
 ├── env.ts       # time, weather, seasons, sky, shared lighting for every material
 ├── forest.ts    # trees near and far, undergrowth, grass
 ├── animals.ts   # deer, stag, fox, songbirds
+├── wonders.ts   # rainbows, northern lights, shooting stars, sky lanterns
+├── boat.ts, guide.ts, album.ts, wishes.ts
+├── native.ts    # what changes inside the iOS and Android apps
 ├── life.ts      # who lives here and why; insects and the flock
 ├── pond.ts, weather.ts, post.ts, terrain.ts, state.ts, moods.ts, audio.ts
 tools/           # offline asset pipeline (not shipped)
@@ -124,7 +149,7 @@ courage `pine_tree_01` (variant 1), sorrow `island_tree_01`.
 
 Poly Haven, CC0: the trees above; fern_02, shrub_02, shrub_03, shrub_04, searsia_lucida, flower_gazania,
 dandelion_01, celandine_01, periwinkle_plant, rock_07, rock_moss_set_01, tree_stump_01, dead_tree_trunk,
-grass_medium_01, grass_medium_02; textures forrest_ground_01, forest_leaves_03, leaves_forest_ground,
+grass_medium_01, grass_medium_02, food_apple_01 and the camp furniture; textures forrest_ground_01, forest_leaves_03, leaves_forest_ground,
 forest_ground_04; skies kloofendal_misty_morning, kloofendal_48d_partly_cloudy, kloofendal_overcast,
 belfast_sunset, qwantani_moon_noon (pure sky versions).
 
