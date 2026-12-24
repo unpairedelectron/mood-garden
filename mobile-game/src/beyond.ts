@@ -29,11 +29,13 @@ const F = PLACE.falls, T = PLACE.tower, G = PLACE.farm, R = PLACE.stones, C = PL
 // The bottle washes up exactly where the water ends.
 [SECRET.bottle.x, SECRET.bottle.z] = bank(LAKE, -1.15, 0.45);
 
+/** Where people meet to breathe together. */
+export const LAKESIDE_FIRE = { x: -121, z: 5.6 };
 /** Bare ground: [x, z, radius, strength]. */
 export const YARDS: [number, number, number, number][] = [
   [C.x, C.z, 8, 0.75], [G.x - 6, G.z - 4, 9, 0.7], [T.x, T.z, 5.5, 0.6], [M.x, M.z, 5, 0.5], [P.x + 1, P.z + 1, 5, 0.4], [L.x, L.z, 4.5, 0.55], [F.x - 3, F.z + 4, 5, 0.5], [R.x, R.z, 3, 0.35],
   ...Array.from({ length: 19 }, (_, i): [number, number, number, number] => [CLIFF.x - 54 + i * 6, CLIFF.z - 1.6, 5.4, 0.9]), [CLIFF.x, CLIFF.z - 3, 6, 1],
-  [SECRET.cake.x, SECRET.cake.z, 2.6, 0.5], [SECRET.clock.x, SECRET.clock.z, 2, 0.5],
+  [LAKESIDE_FIRE.x, LAKESIDE_FIRE.z, 4.6, 0.55], [SECRET.cake.x, SECRET.cake.z, 2.6, 0.5], [SECRET.clock.x, SECRET.clock.z, 2, 0.5],
 ];
 
 // ------------------------------------------------------------- what stands there
@@ -49,7 +51,7 @@ export const STANDING: BuildSave[] = [
   put('mat', R.x - 11.2, R.z - 3.5, 1.2), put('lantern', R.x - 9.6, R.z - 6.4, 0.9), put('tent', R.x - 12.6, R.z + 4.4, Math.PI / 2 + 0.3),
   put('bench', L.x + 2.4, L.z + 4.2, heading(L.x + 2.4, L.z + 4.2, LAKE.x, LAKE.z)), put('lantern', L.x - 3.4, L.z + 2.1, -1.4), put('barrel', L.x + 1.5, L.z - 3.4), put('tent', L.x + 5.4, L.z - 4.4, -Math.PI / 2),
   put('lantern', P.x + 4.6, P.z + 0.6, -2.4), put('bench', P.x + 5.2, P.z - 3.6, heading(P.x + 5.2, P.z - 3.6, SPRING.x, SPRING.z)), put('basket', P.x + 2.6, P.z - 2.2, 0.6),
-  put('mat', M.x + 6.4, M.z + 6.6, -2.4), put('lantern', M.x + 3.2, M.z + 5.4, 0.8),
+  put('fire', LAKESIDE_FIRE.x, LAKESIDE_FIRE.z, 0.4), put('mat', M.x + 6.4, M.z + 6.6, -2.4), put('lantern', M.x + 3.2, M.z + 5.4, 0.8),
 ];
 /** The very old tree. */
 export const GRANDMOTHER: TreeSave = { id: -99007, mood: 'calm', note: '', planted: 0, x: M.x, z: M.z, rot: 0.9, growth: 2.1 };

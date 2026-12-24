@@ -21,6 +21,8 @@ export const U = {
   /** Low-lying mist that pools near the ground. */
   uMist: { value: 0 },
   uWind: { value: 1 },
+  /** A wave of light passing through the forest: where from (x, z), how far it has got, how bright. */
+  uPulse: { value: new THREE.Vector4(0, 0, 0, 0) },
   uWet: { value: 0 },
   uNight: { value: 0 },
   uAutumn: { value: 0 },
@@ -113,7 +115,7 @@ export function natural<T extends THREE.Material>(mat: T, o: NaturalOptions): T 
       )
       .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(wPos, 1.);');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;\nuniform float uTime, uWet, uNight, uAutumn;\n${FOG_GLSL}\n${NOISE}\n${o.fragmentHead ?? ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;\nuniform float uTime, uWet, uNight, uAutumn; uniform vec4 uPulse;\n${FOG_GLSL}\n${NOISE}\n${o.fragmentHead ?? ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -128,6 +130,7 @@ export function natural<T extends THREE.Material>(mat: T, o: NaturalOptions): T 
         '#include <opaque_fragment>',
         `${o.translucent ? `{ vec3 V = normalize(cameraPosition - vWP); outgoingLight += diffuseColor.rgb * uSunColor * pow(max(dot(-V, uSunDir), 0.), 3.) * ${o.translucent.toFixed(2)}; }` : ''}
          ${o.light ?? ''}
+         if (uPulse.w > 0.) { float pd = (distance(vWP.xz, uPulse.xy) - uPulse.z) / (1.4 + uPulse.z * .13); outgoingLight += (diffuseColor.rgb + .012) * vec3(1.5, .95, .42) * uPulse.w * exp(-pd * pd); }
          outgoingLight = haze(outgoingLight, vWP);
          #include <opaque_fragment>`,
       );
@@ -370,6 +373,10 @@ export class Environment {
     this.left = this.weather === 'rain' ? 80 + Math.random() * 90 : 130 + Math.random() * 180;
   }
 
+  /** Keeps the light at this hour, whatever the clock says. */
+  hold: number | null = null;
+  /** Where the sun stands low, when it matters: over the water. */
+  aim: number | null = null;
   update(dt: number, frozenClock = false) {
     if (!frozenClock) {
       if (this.settings.time === 'clock' && !qs.has('hour')) {
@@ -390,6 +397,7 @@ export class Environment {
       this.left -= dt;
       if (this.left <= 0 && !this.fixedWeather) this.nextWeather();
     }
+    if (this.hold !== null) this.hour = this.hold;
     const w = this.weather;
     const go = (v: number, to: number, rate: number) => v + Math.max(-rate * dt, Math.min(rate * dt, to - v));
     this.cloud = go(this.cloud, w === 'rain' ? 1 : w === 'mist' ? 0.55 : 0, 0.05);
@@ -413,7 +421,7 @@ export class Environment {
     const tA = this.tex.get(f.a) ?? this.tex.get(f.b) ?? u.tA.value;
     const tB = this.tex.get(f.b) ?? tA;
     const k = f.k;
-    const drift = (l: Look) => l.az + (((this.hour - l.noon + 36) % 24) - 12) * 0.05;
+    const drift = (l: Look) => (this.aim ?? l.az) + (((this.hour - l.noon + 36) % 24) - 12) * 0.05;
     const rot = (id: SkyId) => this.info.skies[id].u - drift(LOOKS[id]) / (Math.PI * 2);
     u.tA.value = tA;
     u.tB.value = tB;
@@ -480,7 +488,9 @@ export class Environment {
     U.uSky.value.copy(zen).multiplyScalar((amb * 2.6) / Math.PI);
     U.uGround.value.copy(this.hemi.groundColor).multiplyScalar((amb * 2.6) / Math.PI);
     const misty = w === 'mist' ? 1 : 0;
-    U.uFogDensity.value += (mix(A.fog, B.fog) + cl * 0.004 + misty * 0.006 + this.rain * 0.003 - U.uFogDensity.value) * Math.min(1, dt * 0.4 + (dt < 0.002 ? 1 : 0));
+    U.uFogDensity.value += (mix(A.fog, B.fog) * (this.aim === null ? 1 : 0.62) + cl * 0.004 + misty * 0.006 + this.rain * 0.003 - U.uFogDensity.value) * Math.min(1, dt * 0.4 + (dt < 0.002 ? 1 : 0));
+    // Looking into a low sun across water, the far trees must melt into the sky, not stand out from it.
+    if (this.aim !== null) fs.lerp(fog, 0.3 + 0.6 * night);
     U.uMist.value += (mix(A.mist, B.mist) + misty * 1.3 + this.air.mist - U.uMist.value) * Math.min(1, dt * 0.25 + (dt < 0.002 ? 1 : 0));
     u.uHazeSky.value = Math.min(1, U.uFogDensity.value * 55 + U.uMist.value * 0.35);
     this.exposure = mix(A.exposure, B.exposure);

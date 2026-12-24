@@ -119,7 +119,9 @@ interface Ui { share(o: { at: HTMLElement; change(s: { open?: boolean } | null):
 export interface Host { use(n: 'room'): Promise<Room | null>; use(n: 'db'): Promise<Db | null>; use(n: 'ui'): Promise<Ui | null>; use(n: 'user'): Promise<{ id(): Promise<string | null> } | null>; use(n: 'downloads'): Promise<{ save(o: { filename: string; data: Blob }): Promise<unknown> } | null> }
 export const host = () => (window as unknown as { claude?: Host }).claude;
 
-export interface Friend { peer: string; /** Their own page, if it is known. */ uid: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; emote: [string, number] | null; who: PersonId | ''; /** What they wear, and how they sit: kind, height of the seat, which way. */ wear: string; pose: [number, number, number] }
+/** Someone sitting in a circle. `skew` is how far their clock is ahead of yours, in ms. */
+export interface Ring { start: number; held: boolean; gift: number; seat: number; stamp: number; skew: number }
+export interface Friend { peer: string; /** Their own page, if it is known. */ uid: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; ring: Ring | null; emote: [string, number] | null; who: PersonId | ''; /** What they wear, and how they sit: kind, height of the seat, which way. */ wear: string; pose: [number, number, number] }
 export interface Saved { id: string; grove: Grove }
 const num = (v: unknown, lim: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
 
@@ -187,7 +189,7 @@ export class Friends {
       let hit = this.cache.get(p.peer);
       if (!hit || hit.code !== code) this.cache.set(p.peer, (hit = { code, grove: code ? decodeGrove(code) : null }));
       const e = Array.isArray(q.e) && typeof q.e[0] === 'string' && typeof q.e[1] === 'number' ? ([q.e[0], q.e[1]] as [string, number]) : null;
-      const f: Friend = { peer: p.peer, uid: p.by && this.saved.some((s) => s.id === p.by) ? p.by : '', name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 215), z: num(q.z, 215), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
+      const f: Friend = { peer: p.peer, uid: p.by && this.saved.some((s) => s.id === p.by) ? p.by : '', name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 215), z: num(q.z, 215), code, grove: hit.grove, ring: this.ringOf(p.peer, q.b), emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
       if (e) {
         const was = this.seen.get(p.peer);
         this.seen.set(p.peer, e[1]);
@@ -196,6 +198,16 @@ export class Friends {
       return f;
     });
     this.change();
+  }
+  private rings = new Map<string, Ring>();
+  private ringOf(peer: string, v: unknown): Ring | null {
+    const ok = Array.isArray(v) && v.length === 5 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+    if (!ok) return this.rings.delete(peer), null;
+    const [start, held, gift, seat, stamp] = v as number[], was = this.rings.get(peer);
+    if (Math.abs(start - Date.now()) > 36e5) return null;
+    const r: Ring = { start, held: held === 1, gift: Math.max(-1, Math.min(5, Math.round(gift))), seat: Math.max(1, Math.min(21, Math.round(seat))), stamp, skew: was?.stamp === stamp ? was.skew : Math.max(was?.skew ?? -1e9, stamp - Date.now()) };
+    this.rings.set(peer, r);
+    return r;
   }
   mute(peer: string) {
     this.muted.add(peer);
@@ -208,12 +220,21 @@ export class Friends {
   /** Tell friends where you are, a few times a second at most. Nothing is sent until you open your forest or visit one. */
   /** How you are sitting: kind, height, which way. */
   pose: [number, number, number] = [0, 0, 0];
+  /** The circle you are sitting in: when it began, whether you are breathing in, what you give, which seat. */
+  ring: [number, number, number, number] | null = null;
+  private ringed = '';
   update(dt: number, home: Save, at: string, x: number, z: number) {
     this.wait -= dt;
     if (this.wait > 0 || !this.room) return;
     this.wait = 0.15;
     const here = home.open || at;
-    const s = here ? { n: clean(home.nick, 16) || 'A friend', at: at || null, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, c: home.who || null, w: wearCode(home.wear), s: this.pose } : { n: null, c: null, w: null, s: null, at: null, x: null, z: null, f: null };
+    // Among strangers nobody has a name.
+    const s = here ? { n: at.startsWith('~') ? 'Somebody' : clean(home.nick, 16) || 'A friend', at: at || null, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, c: home.who || null, w: wearCode(home.wear), s: this.pose } : { n: null, c: null, w: null, s: null, at: null, x: null, z: null, f: null };
+    const told = JSON.stringify(this.ring);
+    if (told !== this.ringed) {
+      this.ringed = told;
+      void this.room.presence({ b: this.ring ? [...this.ring, Date.now()] : null }).catch(() => {});
+    }
     const key = JSON.stringify(s);
     if (key === this.told) return;
     this.told = key;

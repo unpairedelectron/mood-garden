@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import type { Live } from './builds';
+import type { Circle } from './circle';
 import type { PersonId } from './cast';
 import type { LifeId } from './lives';
 import type { Friend } from './friends';
@@ -300,8 +301,8 @@ export class Company {
   }
 
   /** Friends walk about as the person they chose; the nearest six are drawn in full. */
-  visitors(dt: number, list: Friend[], a: Around): Set<string> {
-    const near = list.filter((f) => f.who).sort((p, q) => Math.hypot(p.x - a.me.x, p.z - a.me.z) - Math.hypot(q.x - a.me.x, q.z - a.me.z)).slice(0, 6), shown = new Set<string>();
+  visitors(dt: number, list: Friend[], a: Around, circle: Circle | null = null): Set<string> {
+    const near = list.filter((f) => f.who).sort((p, q) => Math.hypot(p.x - a.me.x, p.z - a.me.z) - Math.hypot(q.x - a.me.x, q.z - a.me.z)).slice(0, circle?.on ? 7 : 6), shown = new Set<string>();
     for (const f of near) {
       let s = this.friends.get(f.peer);
       if (!s || s.who !== f.who || s.wear !== f.wear) {
@@ -321,6 +322,18 @@ export class Company {
       s.v += (v - s.v) * Math.min(1, dt * 6);
       if (!s.p) continue;
       shown.add(f.peer);
+      if (circle?.on && f.ring) {
+        const [x, z, face] = circle.seatOf(f);
+        s.x += (x - s.x) * Math.min(1, dt * 3);
+        s.z += (z - s.z) * Math.min(1, dt * 3);
+        circle.hold(s.p, circle.t, (f.peer.charCodeAt(0) % 7) * 0.05);
+        s.p.heading = face;
+        s.p.gaze = null;
+        s.p.root.position.set(s.x, a.floor(s.x, s.z), s.z);
+        s.p.update(dt, 0);
+        continue;
+      }
+      s.p.flow = null;
       s.p.pose = POSES[f.pose[0]] ?? 'stand';
       s.p.dozing = f.pose[0] === 4;
       s.p.top = f.pose[1];

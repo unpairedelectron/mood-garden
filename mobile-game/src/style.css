@@ -802,3 +802,49 @@ body:has(.tag--say) #rise { opacity: 0; transition: opacity .4s; }
 .card button + button { margin-left: 8px; }
 .card .quiet { display: block; margin: 8px auto 0; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .sheet .ghost.wide { width: 100%; }
+
+/* ------------------------------------------------------ breathing together */
+.soon { position: absolute; left: 50%; top: calc(var(--safe-t) + 66px); transform: translate(-50%, -8px); display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px 0 13px; border-radius: 999px; border: 1px solid rgba(243, 217, 164, .45); background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); font-size: 13px; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity .6s, transform .6s, visibility .6s; }
+.soon i { width: 9px; height: 9px; border-radius: 50%; background: #ffc27a; animation: glowing 5s ease-in-out infinite; }
+.soon.is-on { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; }
+@keyframes glowing { 50% { opacity: .35; transform: scale(.7); } }
+#ui.is-photo .soon, #ui.is-film .soon, #ui.is-placing .soon, #ui.is-tour .soon, #ui.is-choosing .soon, #ui.is-visiting .soon, #ui:not(.is-live) .soon { opacity: 0; visibility: hidden; }
+.circle { position: absolute; inset: 0; display: none; pointer-events: none; text-shadow: 0 1px 14px rgba(0, 0, 0, .75); }
+#ui.is-circle .circle { display: block; }
+#ui.is-circle > :not(.circle, .lost, .scrim, .sheet, .splash) { opacity: 0 !important; pointer-events: none !important; visibility: hidden; }
+.circle::after { content: ''; position: absolute; inset: auto 0 0; height: 46%; background: linear-gradient(transparent, rgba(8, 12, 14, .55)); z-index: -1; }
+.circle__top { position: absolute; top: calc(var(--safe-t) + 14px); left: 18px; right: 14px; display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; }
+.circle__top button { pointer-events: auto; height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); font-size: 14px; }
+.circle__low { position: absolute; left: 0; right: 0; bottom: calc(var(--safe-b) + 30px); display: grid; justify-items: center; gap: 18px; padding: 0 22px; text-align: center; }
+.circle__words { display: grid; gap: 4px; }
+.circle__words.is-new { animation: arriving 1.4s ease-out; }
+@keyframes arriving { from { opacity: 0; transform: translateY(6px); } }
+.circle__words b { font-family: var(--serif); font-weight: 400; font-size: 31px; line-height: 1.1; }
+.circle__words span { font-size: 14px; line-height: 1.4; max-width: 34ch; margin: 0 auto; }
+.circle__ring { position: relative; display: none; place-items: center; width: 132px; height: 132px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 214, 150, calc(.35 + .5 * var(--close, 0))); background: none; pointer-events: auto; touch-action: none; -webkit-user-select: none; user-select: none; }
+.circle__ring i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, rgba(255, 190, 110, .08) 40%, rgba(255, 190, 110, .42) 100%); transform: scale(.4); }
+.circle__ring em { position: relative; max-width: 84px; font-style: normal; font-size: 14px; line-height: 1.3; }
+.circle__ring.is-held { background: rgba(255, 200, 130, .16); }
+.circle[data-phase='breathe'] .circle__ring { display: grid; }
+#circleNow { display: none; width: auto; padding: 0 24px; pointer-events: auto; background: var(--glass); }
+#ui.is-first #circleNow { display: block; }
+.circle__give { display: none; grid-template-columns: repeat(3, 1fr); gap: 8px; width: min(360px, 100%); }
+.circle[data-phase='give'] .circle__give { display: grid; }
+.circle__give button { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: 8px; height: 48px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); font-size: 14px; }
+.circle__give i, .given i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.circle__give .is-on { border-color: var(--c); background: color-mix(in srgb, var(--c) 24%, transparent); }
+.when { display: grid; gap: 3px; padding: 16px 18px; margin: 4px 0 14px; border-radius: 16px; border: 1px solid rgba(243, 217, 164, .35); background: linear-gradient(100deg, rgba(243, 217, 164, .2), rgba(243, 217, 164, .05)); }
+.when b { font-family: var(--serif); font-weight: 500; font-size: 23px; }
+.when span { font-size: 13.5px; color: var(--muted); }
+.sheet .small { font-size: 12.5px; margin-top: 10px; }
+.sheet .ghost.wide { width: 100%; margin-top: 8px; }
+.kept__pic { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 16px; margin-bottom: 16px; }
+.given { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+@media (max-height: 480px) {
+  .circle__low { left: auto; right: calc(env(safe-area-inset-right, 0px) + 18px); bottom: calc(var(--safe-b) + 16px); width: 270px; padding: 0; gap: 12px; }
+  .circle::after { inset: 0 0 0 auto; width: 46%; height: auto; background: linear-gradient(90deg, transparent, rgba(8, 12, 14, .5)); }
+  .circle__ring { width: 112px; height: 112px; }
+  .circle__words b { font-size: 26px; }
+  .circle__give { grid-template-columns: repeat(2, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .soon i { animation: none; } }

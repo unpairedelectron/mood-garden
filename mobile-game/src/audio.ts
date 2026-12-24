@@ -766,6 +766,20 @@ export class AudioEngine {
     s.stop(t + len);
     if (rising) this.bell(this.reverb, 69, t, 0.05, 3);
   }
+  /** Everyone breathing at once: a soft chord with a voice for each of them. */
+  chorus(rising: boolean, len: number, voices: number, warm: number) {
+    this.breath(rising, len);
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, root = rising ? [50, 57, 62, 66, 69, 74] : [47, 54, 62, 64, 69, 71];
+    for (let i = 0; i < Math.min(root.length, voices + 1); i++) this.tone(this.reverb, 'triangle', mtof(root[i]), t + i * 0.06, len * 0.55, (0.012 + 0.014 * warm) / (1 + i * 0.12), len * 0.5, len * 0.6, { lp: 620, detune: (i % 2 ? 5 : -5) });
+  }
+  /** The forest answering. */
+  answer(voices: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.chorus(true, 7, voices, 1.2);
+    [0, 2, 4, 5, 7, 9].forEach((k, i) => this.bell(this.reverb, PENTA[k], t + 0.8 + i * 0.55, 0.075, 4));
+  }
   deliver(i: number) {
     if (!this.ctx) return;
     this.bell(this.reverb, PENTA[Math.min(PENTA.length - 1, i + 3)] + 12, this.ctx.currentTime, 0.12, 2.5);

@@ -3,6 +3,7 @@
 // and eyes, a calm face, and movement that follows the ground.
 
 import * as THREE from 'three';
+import { type Shape } from './flow';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { natural } from './env';
 import { loader } from './forest';
@@ -118,6 +119,9 @@ export class Person {
   private leadV = 0;
   /** 0 calm, 1 openly smiling. */
   smile = 0;
+  /** You are looking down past your own chin: nothing of your head should be in the way. */
+  unseen = false;
+  private nape: THREE.Vector3 | null = null;
   /** 0 upright, 1 bent low and stepping softly. */
   low = 0;
   private bent = 0;
@@ -147,6 +151,10 @@ export class Person {
   private fidget = 9 + Math.random() * 9;
   private blinkIn = 1 + Math.random() * 3;
   private lid = 0;
+  /** A pose held while moving with the breath; null when standing or sitting as usual. */
+  flow: Shape | null = null;
+  private last: Shape | null = null;
+  private flowing = 0;
   private grin = 0;
   private turn = 0;
   private nod = 0;
@@ -322,7 +330,9 @@ export class Person {
     if (this.bent > 0.01) for (const n of ['Spine', 'Spine1'] as const) if (this.bones[n]) this.bend(this.bones[n], 0, 0.24 * this.bent, 0);
     this.stooped += (this.stoop - this.stooped) * (dt === 0 ? 1 : Math.min(1, dt * 3));
     if (this.stooped > 0.01) for (const n of ['Spine', 'Spine1', 'Spine2'] as const) if (this.bones[n]) this.bend(this.bones[n], 0, 0.27 * this.stooped, 0);
-    this.neck(dt, soft);
+    this.flowing += ((this.flow ? 1 : 0) - this.flowing) * (dt === 0 ? 1 : Math.min(1, dt * 2.6));
+    if (this.flow) this.last = this.flow;
+    if (this.flowing < 0.02) this.neck(dt, soft);
     if (this.pose === 'sleep') this.settle();
     const drop = this.drop + this.bent * 0.2;
     this.planted += ((this.sole && this.pose === 'sit' && this.top >= 0.35 ? 1 : 0) - this.planted) * r;
@@ -338,6 +348,14 @@ export class Person {
       f.quaternion.copy(f.parent!.getWorldQuaternion(Q).invert().multiply(keep));
       f.updateMatrixWorld(true);
     }
+    const skull = this.bones.Head;
+    if (skull) {
+      this.nape ??= skull.position.clone();
+      // Folded down inside the collar.
+      skull.position.copy(this.nape).multiplyScalar(this.unseen ? -0.5 : 1);
+      skull.scale.setScalar(this.unseen ? 0.001 : 1);
+    }
+    if (this.last && this.flowing >= 0.02) this.moveWith(this.last, this.flowing);
     this.back += ((this.lean && this.pose === 'sit' ? this.lean : 0) - this.back) * r;
     if (this.back > 0.01) this.sinkBack(this.back);
     let hands = this.hands, aim: [THREE.Vector3, THREE.Vector3] | null = null;
@@ -445,12 +463,41 @@ export class Person {
       this.limb(side, 'Thigh', 'Calf', 'Foot', at(-s * 0.1, 0.075 + (s > 0 ? 0 : 0.05), hip.z + (s > 0 ? 0.42 : 0.31)), this.dir(s, 0.42, 0.35), k);
       this.point2(side, this.dir(-s * 0.75, -0.25, 0.5), k);
     }
-    if (this.task || this.uke || this.up || this.hands) return;
+    if (this.task || this.uke || this.up || this.hands || this.flowing > 0.5) return;
     for (const [side, s] of [['L', 1], ['R', -1]] as const) {
       const knee = this.root.worldToLocal(this.bones[`${side}_Calf`].getWorldPosition(new THREE.Vector3()));
       this.limb(side, 'UpperArm', 'Forearm', 'Hand', at(knee.x * 0.84, knee.y + 0.1, knee.z - 0.085), this.dir(s, -0.8, -0.6), k);
       // Fingers draped over the knee.
       this.palm(side, this.dir(s * 0.42, -0.52, 0.85), this.dir(-s * 0.1, -1, -0.5), k);
+    }
+  }
+  /** Take up a pose: spine first, then arms with it, then the feet back to where they stand. */
+  private moveWith(f: Shape, k: number) {
+    const B = this.bones, up = 1 - f.sit, to = (x: number, y: number, z: number) => this.root.localToWorld(new THREE.Vector3(x, y, z));
+    const hips = this.root.worldToLocal(B.Pelvis.getWorldPosition(new THREE.Vector3()));
+    if (up > 0.02) {
+      this.body.position.x += f.hip[0] * k * up;
+      this.body.position.y -= f.hip[1] * k * up;
+      this.body.updateMatrixWorld(true);
+    }
+    for (const n of ['Spine', 'Spine1', 'Spine2'] as const) if (B[n]) this.bend(B[n], (f.spine[0] / 3) * k, (f.spine[1] / 3) * k, (-f.spine[2] / 3) * k);
+    for (const [n, q] of [['Neck', 0.45], ['Head', 0.55]] as const) if (B[n]) this.bend(B[n], f.head[0] * q * k, f.head[1] * q * k, 0);
+    const mid = this.root.worldToLocal(B.L_UpperArm.getWorldPosition(new THREE.Vector3()).add(B.R_UpperArm.getWorldPosition(P)).multiplyScalar(0.5));
+    const long = (B.L_UpperArm.getWorldPosition(P).distanceTo(B.L_Forearm.getWorldPosition(P2)) + P2.distanceTo(B.L_Hand.getWorldPosition(P3))) / 0.52;
+    const lean = new THREE.Quaternion().setFromEuler(E.set(f.spine[1], f.spine[0], -f.spine[2], 'YXZ')).slerp(new THREE.Quaternion(), 1 - f.carry), face = new THREE.Quaternion().setFromAxisAngle(P3.set(0, 1, 0), this.heading);
+    const go = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(lean).applyQuaternion(face).normalize();
+    for (const [side, s, h] of [['L', 1, f.L], ['R', -1, f.R]] as const) {
+      const p = new THREE.Vector3(s * h[0] * long, h[1] * long, h[2] * long).applyQuaternion(lean).add(mid);
+      // Hands never go through the ground they rest on.
+      p.y = Math.max(p.y, 0.045);
+      this.limb(side, 'UpperArm', 'Forearm', 'Hand', to(p.x, p.y, p.z), go(s * h[9], h[10], h[11]), k);
+      this.palm(side, go(s * h[3], h[4], h[5]), go(s * h[6], h[7], h[8]), k);
+    }
+    if (up > 0.02) for (const [side, s, q] of [['L', 1, f.fL], ['R', -1, f.fR]] as const) {
+      const F = B[`${side}_Foot`], lift = F.getWorldPosition(new THREE.Vector3()), keep = Math.max(0.07, Math.min(0.14, this.root.worldToLocal(lift).y + f.hip[1] * k * up));
+      this.limb(side, 'Thigh', 'Calf', 'Foot', to(s * q[0], keep + q[1], hips.z + q[2] - 0.02), this.dir(s * Math.min(3, q[4]), 0, 1), k * up);
+      const a = s * q[3], down = q[1] > 0.05 ? Math.min(1, q[1] * 3) : 0;
+      this.point2(side, this.dir(Math.sin(a) * (1 - down), -0.42 - down, Math.cos(a) * (1 - down * 0.8)), k * up);
     }
   }
   /** Turn a foot so its toes lie along a direction. */

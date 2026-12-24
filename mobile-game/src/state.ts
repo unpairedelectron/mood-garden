@@ -1,7 +1,7 @@
 // Save data for the grove.
 
 import { grow } from './growing';
-import { MOOD_BY_ID, type MoodId } from './moods';
+import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
 import { FRIENDS, PERSON, isPerson, type PersonId } from './cast';
 import { BEFORE, SIGN } from './before';
 import { tidyGifts, tidyLeft, type Gift, type Left } from './kind';
@@ -136,6 +136,10 @@ export interface Save {
   gifts: Gift[];
   left: Left[];
   had: string[];
+  /** Circles you have sat in, and how many people you shared them with. */
+  breathed: [number, number];
+  /** Seeds given to you in a circle, waiting for you to be home. */
+  handed: { mood: MoodId; note: string }[];
 }
 
 export const KEY = 'moodgarden.grove.v1';
@@ -163,7 +167,7 @@ export function freshSave(): Save {
     builds: [], glades: ['home'], forestName: '', nick: '', open: false, kin: [], day: { key: '', ids: [], done: [] }, lanterns: 1, guide: {}, sky: [],
     who: '', lived: 0, level: 0, ever: [], finds: [], heard: [], seeds: 0, chest: '', tea: 0, wear: { ...BARE }, bonds: {},
     places: [], secrets: [], folk: [], parcel: '', sent: [], skim: 0, dog: 0, chess: '', ribbon: '', gnome: '', eve: 0, homed: '',
-    begun: 0, lives: newLives(), pages: [], signed: 0, gifts: [], left: [], had: [],
+    begun: 0, lives: newLives(), pages: [], signed: 0, gifts: [], left: [], had: [], breathed: [0, 0], handed: [],
   };
 }
 const calmMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -233,7 +237,7 @@ export function tidy(raw: unknown): Save | null {
     eve: Math.floor(num(s.eve, isPerson(s.who) || trees.length ? 10 : 0, 0, 10)), homed: str(s.homed, 12),
     begun: Math.min(Date.now(), num(s.begun, isPerson(s.who) || trees.length ? Math.min(Date.now(), ...log.map(([t]) => t).filter((t) => t > 0)) : 0, 0)), lives,
     pages: pages.filter((q): q is PersonId => isPerson(q) && !!PERSON[q].far), signed: Math.floor(num(s.signed, 0, 0, SIGN.length)),
-    gifts: tidyGifts(s.gifts), left: tidyLeft(s.left), had: Array.isArray(s.had) ? [...new Set(s.had.filter((q): q is string => typeof q === 'string' && q.length < 90))].slice(-200) : [],
+    gifts: tidyGifts(s.gifts), left: tidyLeft(s.left), breathed: Array.isArray(s.breathed) ? [num(s.breathed[0], 0, 0), num(s.breathed[1], 0, 0)] : [0, 0], handed: Array.isArray(s.handed) ? s.handed.filter((q) => q && MOODS.some((m) => m.id === q.mood)).slice(0, 12).map((q) => ({ mood: q.mood, note: str(q.note, 120) })) : [], had: Array.isArray(s.had) ? [...new Set(s.had.filter((q): q is string => typeof q === 'string' && q.length < 90))].slice(-200) : [],
   };
 }
 

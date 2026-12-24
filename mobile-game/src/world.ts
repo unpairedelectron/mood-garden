@@ -10,6 +10,7 @@ import type { PersonId } from './cast';
 import { LINES, type Gift, type GiftKind, type Left } from './kind';
 import { next as nextOf } from './lives';
 import { airOf, ending, feel, folded, pairAt, story, type Pair, type Stop } from './memory';
+import { Circle } from './circle';
 import { Company, LOGS } from './company';
 import { FILL } from './people';
 import { Environment, U, natural, qs } from './env';
@@ -65,7 +66,7 @@ export interface WorldEvents {
   placing: (p: { kind: BuildKind; ok: boolean; why: string } | null) => void;
   deed: (d: Deed) => void;
   /** Something the interface runs: the breathing guide, or naming a friend among the animals. */
-  ask: (what: 'breathe' | 'name', who?: Animal) => void;
+  ask: (what: 'breathe' | 'name' | 'circle', who?: Animal) => void;
   film: (s: { p: number; when: number } | null) => void;
   wonder: (id: WonderId) => void;
   found: (f: FindDef) => void;
@@ -89,7 +90,7 @@ export interface WorldEvents {
 }
 export type View = 'eyes' | 'follow' | 'side' | 'sky' | 'top';
 export type ActionId = 'unfold' | 'slip' | 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip'
-  | 'talk' | 'say0' | 'say1' | 'hello' | 'along' | 'apart' | 'help' | 'gather' | 'give' | 'toast' | 'eat' | 'log' | 'warm' | 'mug' | 'more' | 'less' | 'water' | 'touch' | 'smell' | 'stroke' | 'sneak' | 'upright' | 'ground' | 'lie' | 'sofa' | 'floor' | 'tent' | 'mat' | 'evePlant' | 'eveNight' | 'eveStay' | `b:${string}`;
+  | 'talk' | 'say0' | 'say1' | 'hello' | 'along' | 'apart' | 'help' | 'gather' | 'give' | 'toast' | 'eat' | 'log' | 'warm' | 'mug' | 'more' | 'less' | 'water' | 'touch' | 'smell' | 'stroke' | 'sneak' | 'upright' | 'ground' | 'lie' | 'sofa' | 'floor' | 'tent' | 'mat' | 'circle' | 'evePlant' | 'eveNight' | 'eveStay' | `b:${string}`;
 export interface Action { id: ActionId; label: string; /** Why it cannot be done yet. */ shut?: string }
 export interface Label { id: string; x: number; y: number; text: string; sub: string; kind: 'held' | 'free' | 'ready' | 'friend' | 'kin' | 'say'; alpha: number; /** How far an animal has noticed you, 0 to 1. */ fill?: number }
 export interface Seat { kind: 'swing' | 'log' | 'bench' | 'stool' | 'rocker' | 'bed' | 'sofa' | 'ground' | 'lie'; x: number; z: number; /** Which way the sitter faces. */ face: number; /** Height of the seat above the floor. */ top: number; fire?: THREE.Vector3; log?: number; /** Where you stand up again, if not here. */ out?: [number, number] }
@@ -98,7 +99,7 @@ const WALK = 0.98, STEADY = 1.28, CREEP = 0.5;
 /** How far behind you the camera walks. */
 const BEHIND = 3.3;
 const WEAR = 256, MASK = 1024;
-function glowTexture() {
+export function glowTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -165,9 +166,9 @@ export class World {
   yawT = 0;
   pitchT = 0.02;
   dist = 0;
-  private distT = 0;
+  distT = 0;
   private whole = 0;
-  private wholeT = 0;
+  wholeT = 0;
   private spin = 0;
   private aerial = 0;
   private centre = new THREE.Vector3();
@@ -204,6 +205,9 @@ export class World {
   beyond!: Beyond;
   ritual!: Ritual;
   readonly evening = new Evening(this);
+  readonly circle = new Circle(this);
+  /** What the shared room calls you. */
+  myPeer = '';
   /** Creeping along, low and soft. */
   sneaking = false;
   private onFoot = 0;
@@ -372,7 +376,7 @@ export class World {
     this.doings = new Doings(this, glowTexture());
     this.beyond = new Beyond(this, glowTexture());
     this.ritual = new Ritual(this, path, glowTexture());
-    this.scene.add(this.ritual.group);
+    this.scene.add(this.ritual.group, this.circle.group);
     this.beyond.start();
     this.company.extra = () => this.beyond.fireside(this.seat?.kind === 'log' ? this.builds.nearest(['fire'], this.pos.x, this.pos.z, 4.5) : null);
     this.company.held = (f) => this.beyond.logs(f);
@@ -861,8 +865,8 @@ export class World {
   store() {
     // On a visit you still find things and make friends out beyond: that is yours, and kept.
     if (this.visiting) return writeSave(this.home, this.home.lastSeen);
-    this.save.px = this.pos.x;
-    this.save.pz = this.pos.z;
+    this.save.px = this.circle.home?.[0] ?? this.pos.x;
+    this.save.pz = this.circle.home?.[1] ?? this.pos.z;
     this.save.yaw = this.yaw;
     if (this.wearDirty) {
       this.save.paths = this.packWear();
@@ -972,6 +976,7 @@ export class World {
   // --------------------------------------------------------------- camera
   /** The middle of your forest and how far it spreads, for the wide views. */
   private frameForest() {
+    if (this.circle.on) return;
     // Out beyond your own land, the wide views are of wherever you are.
     const T = !this.film && Math.hypot(this.pos.x, this.pos.z) > 92 ? [] : this.save.trees;
     const c = new THREE.Vector3();
@@ -1328,6 +1333,7 @@ export class World {
       this.audio.knock();
     } else if (id === 'skip') this.audio.skip();
     else if (id === 'evePlant' || id === 'eveNight' || id === 'eveStay') this.evening.act(id);
+    else if (id === 'circle') this.ev.ask('circle');
     else if (id === 'sit') {
       const f = this.builds.nearest(['fire'], this.pos.x, this.pos.z, 4.5);
       if (!f) return;
@@ -1598,7 +1604,7 @@ export class World {
       const e = this.ritual.on ? [] : this.evening.offers();
       if (e) return e;
     }
-    if (!this.active || this.tour || this.placing || this.photo || this.film || this.choosing || this.asleep) return [];
+    if (!this.active || this.tour || this.placing || this.photo || this.film || this.choosing || this.asleep || this.circle.on) return [];
     const wish: Action[] = this.wonders.wishFor > 0 && this.dist < 14 ? [{ id: 'wish', label: 'Make a wish' }] : [];
     if (this.boat.aboard) return [...wish, { id: 'ashore', label: 'Step ashore' }];
     const tunes: Action[] = this.audio.playing && !this.strumming ? [{ id: 'skip', label: 'Another tune' }] : [], up: Action = { id: 'stand', label: 'Stand up' };
@@ -1625,7 +1631,7 @@ export class World {
     if (met.length) return met.slice(0, 3);
     const out = this.dist < 14 && this.doings.idle ? this.beyond.offers() : [];
     if (out.length) return out;
-    if (this.builds.nearest(['fire'], this.pos.x, this.pos.z, 3.6)) return [{ id: 'sit', label: 'Sit by the fire' }];
+    if (this.builds.nearest(['fire'], this.pos.x, this.pos.z, 3.6)) return [{ id: 'sit', label: 'Sit by the fire' }, { id: 'circle', label: this.visiting && this.friends.some((f) => f.ring) ? 'Join the circle' : 'Breathe together' }];
     if (this.boat.near(this.pos.x, this.pos.z)) return [{ id: 'board', label: 'Take the boat out' }];
     if (!this.visiting && this.dist < 9 && !this.doings.busyFeeding) {
       const a = this.closest(16);
@@ -1843,8 +1849,8 @@ export class World {
     this.me.visible = this.dist > (this.company.me ? 15 : 1.6) && !this.photo && !this.film && !this.boat.aboard;
     bob(this.me, this.pos.x, this.pos.z, 0);
     this.me.scale.setScalar(1 + Math.max(0, this.dist - 12) * 0.022);
-    const seen = new Set<string>(), whole = this.company.visitors(dt, this.friends, this.around());
-    for (const f of this.friends) {
+    const seen = new Set<string>(), whole = this.company.visitors(dt, this.friends, this.around(), this.circle);
+    for (const f of this.circle.on ? [] : this.friends) {
       seen.add(f.peer);
       let l = this.lanterns.get(f.peer);
       if (!l) {
@@ -1896,7 +1902,14 @@ export class World {
     this.leaveBoat();
     this.beyond.leave();
     const [x, z] = to ? gate(to) : [0, 6];
-    this.moveTo(x, z, to ? Math.atan2(x - to.x, z - to.z) : 0.55);
+    await this.goTo(x, z, to ? Math.atan2(x - to.x, z - to.z) : 0.55);
+  }
+  /** Be somewhere else, with the forest there already grown. */
+  async goTo(x: number, z: number, yaw: number) {
+    this.stand();
+    this.leaveBoat();
+    this.beyond.leave();
+    this.moveTo(x, z, yaw);
     this.fade = 1;
     this.forest.instant = true;
     this.refresh();
@@ -1906,7 +1919,23 @@ export class World {
     this.ground();
     this.store();
   }
-  private around() {
+  /** Draw back so the whole circle is in the picture. */
+  gather(at: { x: number; z: number }, yaw: number) {
+    const tall = this.camera.aspect < 1;
+    this.centre.set(at.x, heightAt(at.x, at.z) + (tall ? 0.1 : 0.7), at.z);
+    this.wholeT = this.whole = 1;
+    this.dist = this.distT = tall ? 10.2 : 7.8;
+    this.pitch = this.pitchT = tall ? -0.21 : -0.17;
+    this.yaw = this.yawT = yaw;
+    this.drift = false;
+    this.fade = 1;
+  }
+  disperse() {
+    this.wholeT = 0;
+    this.distT = BEHIND;
+    this.pitchT = -0.1;
+  }
+  around() {
     return { floor: (x: number, z: number) => Math.max(this.builds.floorAt(x, z), this.deckAt(x, z) ?? -9), blocks: this.solid, me: this.pos, cam: this.camera.position, night: 1 - this.env.day };
   }
   /** You, in the world: where you stand or sit, what you look at, what you hold. */
@@ -1919,9 +1948,11 @@ export class World {
     let y = this.pos.y, x = this.pos.x, z = this.pos.z;
     this.crouch = v > 0.4 ? 0 : Math.max(0, this.crouch - dt);
     p.pose = aboard ? 'sit' : S ? (S.kind === 'bed' || S.kind === 'lie' ? 'sleep' : S.kind === 'ground' ? 'floor' : 'sit') : this.crouch > 0.5 ? 'crouch' : 'stand';
+    p.flow = null;
     p.lean = S?.kind === 'sofa' ? 1 : S?.kind === 'bench' ? 0.45 : 0;
     p.dozing = this.asleep > 0 || S?.kind === 'bed';
     p.low = this.sneaking ? 1 : 0;
+    p.unseen = this.ritual.near > 0.35;
     p.stoop = this.ritual.on && this.crouch > 0.5 ? 1 : 0;
     const D = this.doings;
     let face = p.heading;
@@ -1970,6 +2001,10 @@ export class World {
     }
     const rests = !!S && S.kind !== 'swing' && !aboard;
     p.sole = rests ? this.foot : null;
+    if (this.circle.on) {
+      this.circle.hold(p, this.circle.t, 0);
+      p.gaze = null;
+    }
     if (S?.kind === 'log' && S.fire) this.seatY += (heightAt(S.fire.x, S.fire.z) - this.pos.y - this.seatY) * (dt ? Math.min(1, dt * 5) : 1);
     else this.seatY += -this.seatY * (dt ? Math.min(1, dt * 8) : 1);
     p.root.position.set(x, y + this.seatY, z);
@@ -2240,13 +2275,14 @@ export class World {
     const still = this.home.settings.motion === 'calm';
     const near = still ? 0 : Math.max(0, 1 - this.dist / 1.5), close = Math.min(1, this.dist / 2) * (1 - Math.min(1, Math.max(0, this.dist - 5) / 6));
     const breathe = Math.sin(this.time * 0.9) * 0.006;
-    this.eye += ((this.choosing ? 1.27 : this.seat?.kind === 'bed' ? 0.85 : this.seat?.kind === 'lie' ? 0.3 : this.seat?.kind === 'ground' ? 0.62 : this.sneaking ? 1.25 : this.seat || this.boat.aboard ? 1.05 : 1.62) - this.eye) * ease(3);
+    this.eye += ((this.choosing ? 1.27 : this.seat?.kind === 'bed' ? 0.85 : this.seat?.kind === 'lie' ? 0.3 : this.circle.on ? 1.62 - (this.company.me?.flow?.sit ?? 1) : this.seat?.kind === 'ground' ? 0.62 : this.sneaking ? 1.25 : this.seat || this.boat.aboard ? 1.05 : 1.62) - this.eye) * ease(3);
     this.look.set(P.x, P.y + this.eye + (breathe + Math.sin(this.bob * 2) * 0.022) * near, P.z);
     if (this.seat?.kind === 'swing') {
       this.beyond.sway(this.hand);
       this.look.addScaledVector(this.hand, this.dist < 1.2 ? 1 : 0.7);
     }
     this.look.lerp(this.centre, this.whole);
+    if (this.circle.on && this.distT > 0 && this.home.settings.motion !== 'calm') this.yawT += dt * 0.022;
     if (this.seat?.kind === 'bed' || this.seat?.kind === 'lie') {
       this.look.x += Math.cos(this.seat.face) * 0.3 * close;
       this.look.z -= Math.sin(this.seat.face) * 0.3 * close;
@@ -2265,7 +2301,7 @@ export class World {
     this.look.z -= Math.sin(this.yaw) * shoulder;
     const cp = Math.cos(this.pitch), dx = Math.sin(this.yaw) * cp, dy = -Math.sin(this.pitch), dz = Math.cos(this.yaw) * cp;
     let d = this.dist, pitch = this.pitch;
-    if (d > 0.3 && d < 12 && !this.placing) {
+    if (d > 0.3 && d < 12 && !this.placing && !(this.circle.on && this.wholeT)) {
       // Nothing solid comes between you and the camera.
       const room = this.clear(dx, dy, dz, d, hut);
       this.clip = room < this.clip ? this.clip + (room - this.clip) * ease(18) : this.clip + (room - this.clip) * ease(2.5);
@@ -2493,6 +2529,7 @@ export class World {
         if (changed) this.ev.change();
       }
     }
+    this.circle.update(this.photo ? 0 : dt);
     this.beyond.update(this.photo ? 0 : dt);
     this.doings.update(this.photo ? 0 : dt, this.vel.length());
     this.evening.update(this.active && !this.photo && !this.choosing ? dt : 0);
@@ -2500,7 +2537,7 @@ export class World {
     this.embody(dt);
     this.place(dt);
     const hearth = this.builds.nearest(['fire'], this.pos.x, this.pos.z, 40);
-    this.company.fireside(this.photo ? 0 : dt, this.around(), this.film || this.visiting ? null : hearth, this.seat?.log ?? null, this.audio.strings && !this.strumming);
+    this.company.fireside(this.photo ? 0 : dt, this.around(), this.film || this.visiting || this.circle.on ? null : hearth, this.seat?.log ?? null, this.audio.strings && !this.strumming);
     this.company.stroll(this.photo ? 0 : dt, this.around(), this.active && !this.film && !this.visiting && !this.choosing && !this.boat.aboard && !this.asleep && !!this.company.me && this.dist < 14 && Math.hypot(this.pos.x, this.pos.z) < 68);
     this.finds.update(this.pos);
     this.moveGhost();
@@ -2543,7 +2580,7 @@ export class World {
 
     const grown = this.grown;
     this.audio.update(dt, {
-      day: this.env.day, hour: this.env.hour, trees: Math.min(1, near.length / 9), birds: grown >= 4 ? 1 : grown >= 1 ? 0.5 : 0.25, crickets: grown >= 2,
+      day: this.env.day, hour: this.circle.on && this.circle.dawn ? 5.5 + this.circle.m.p * 1.7 : this.env.hour, trees: Math.min(1, near.length / 9), birds: grown >= 4 ? 1 : grown >= 1 ? 0.5 : 0.25, crickets: grown >= 2,
       water: Math.max(0, 1 - Math.max(0, shore(this.pos.x, this.pos.z)) / 16), rain: this.env.rain, wind: U.uWind.value, fire: this.builds.fireNear, falls: this.beyond.roar,
       firePan: this.builds.fireAt ? Math.sin(this.yaw - Math.atan2(this.pos.x - this.builds.fireAt.x, this.pos.z - this.builds.fireAt.z)) : 0, inside: !!this.builds.inside(this.pos.x, this.pos.z) && this.dist < 12, music: this.tunes(),
     });

@@ -23,6 +23,8 @@ import { PIECES } from './tunes';
 import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './friends';
 import { GUIDE, PAGE } from './guide';
 import { buzz, canShare, give, isApp, ready, restore, setBuzz, share, shell } from './native';
+import { LAKESIDE, TOGETHER } from './circle';
+import { IN, LENGTH, OUT, isDawn, nextStart } from './session';
 import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
 import { TREES_TO_CLAIM, nextRank, rankOf } from './realm';
 import { KEY, applyAway, clearSave, loadSave, maxTrees, saving, tidy, writeSave, type BuildKind, type FindId, type Settings, type TreeSave } from './state';
@@ -70,6 +72,16 @@ ui.innerHTML = `
   <div class="toast" id="toast"></div>
   <div class="stick" id="stick"><div class="stick__knob" id="knob"></div></div>
   <div class="film" id="film"><b id="filmDate"></b><div class="film__bar"><i id="filmBar"></i></div><button id="filmStop">Stop</button></div>
+  <button class="soon" id="soon"><i></i><span></span></button>
+  <div class="circle" id="circle">
+    <div class="circle__top"><span id="circleWho"></span><button id="circleLeave">Leave</button></div>
+    <div class="circle__low">
+      <div class="circle__words" role="status"><b id="circleCue"></b><span id="circleLine"></span></div>
+      <button class="circle__ring" id="circleRing" aria-label="Hold while you breathe in"><i></i><em></em></button>
+      <button class="ghost" id="circleNow">Begin now</button>
+      <div class="circle__give" id="circleGive">${MOODS.map((m, i) => `<button data-gift="${i}" style="--c:${m.css}"><i></i>${m.name}</button>`).join('')}</div>
+    </div>
+  </div>
   <div class="breath" id="breath" role="status"><div class="breath__ring"><i></i></div><b id="breathWord"></b><span id="breathLeft"></span><button id="breathStop">Finish</button></div>
   <div class="tour" id="tour"><span id="tourText"></span><button id="tourStop">End walk</button></div>
   <div class="photo" id="photo">
@@ -654,6 +666,7 @@ function menuSheet() {
     <p class="sheet__sub">${rankOf(save.glades.length)} · ${world.env.seasonName[0].toUpperCase() + world.env.seasonName.slice(1)} · ${world.env.describe()}</p>
     <div class="stats"><div><b>${save.trees.length}</b>planted</div><div><b>${save.glades.length} of 9</b>glades</div><div><b>${here.length}</b>kinds of life</div></div>
     <div class="tiles">
+      <button data-go="circle" class="wide"><strong>Breathe together</strong><span>${circleTime()}</span></button>
       <button data-go="land" class="wide"><strong>The map</strong><span>${save.places.length} of ${PLACES.length} places found beyond your forest${save.secrets.length ? `, and ${save.secrets.length} hidden wonder${save.secrets.length === 1 ? '' : 's'}` : ''}</span></button>
       <button data-go="before" class="wide"><strong>Who lived here before you?</strong><span>${pagesRead(save)} of ${BEFORE.length} found${doorOpens(save) && !save.signed ? '. A small door is open' : ''}</span></button>
       <button data-go="lives" class="wide faced">${LIVING.map((id) => `<img src="${import.meta.env.BASE_URL}assets/people/${id}.webp" alt="" />`).join('')}<span class="col"><strong>Elin, Arthur and Noor</strong><span>${waiting.length ? `${new Intl.ListFormat('en-GB').format(waiting)} ${waiting.length > 1 ? 'have' : 'has'} something to tell you` : `${LIVING.reduce((n, id) => n + save.lives[id].n, 0)} of 30 evenings`}</span></span></button>
@@ -682,7 +695,8 @@ function menuSheet() {
   sheet.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
     b.addEventListener('click', () => {
       audio.ui('click');
-      if (b.dataset.go === 'land') mapSheet();
+      if (b.dataset.go === 'circle') circleSheet();
+      else if (b.dataset.go === 'land') mapSheet();
       else if (b.dataset.go === 'before') pastSheet();
       else if (b.dataset.go === 'lives') livesSheet();
       else if (b.dataset.go === 'year') yearSheet();
@@ -1363,6 +1377,7 @@ function stopBreath(done: boolean) {
 }
 $('#breathStop').addEventListener('click', () => stopBreath(false));
 
+
 function tour(step: ({ i: number; n: number } & Stop) | null) {
   ui.classList.toggle('is-tour', !!step);
   $('#rise').classList.remove('is-on');
@@ -1435,7 +1450,7 @@ friends.emote = (f, kind) => {
   world.flare(f.peer);
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, page, unfold, blend, gift, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, page, unfold, blend, gift, needle, ask: (what, who) => (what === 'breathe' ? breathe() : what === 'circle' ? circleHere() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
 world.evening.onCard = card;
 world.onWake = () => {
   posted = false;
@@ -1452,7 +1467,7 @@ window.setInterval(() => {
   const now = performance.now(), v = world.visiting;
   // A pasted copy of a forest is walked alone; a friend's open forest is shared.
   const at = v ? v.peer || 'alone' : '';
-  const place = at || friends.me;
+  const place = world.circle.shared ? TOGETHER : at || friends.me;
   world.friends = world.active ? friends.friends.filter((f) => f.at === place && (at !== 'alone')) : [];
   // Out beyond your own land there is nothing to plant, but there is a map.
   const out = Math.hypot(world.pos.x, world.pos.z) > 80;
@@ -1461,9 +1476,187 @@ window.setInterval(() => {
     $('#plantBtn span').textContent = out ? 'Map' : 'Plant';
   }
   friends.pose = world.posture();
-  if (world.active) friends.update((now - beat) / 1000, save, at === 'alone' ? '' : at, world.pos.x, world.pos.z);
+  friends.ring = world.circle.told;
+  if (world.active) friends.update((now - beat) / 1000, save, world.circle.shared ? TOGETHER : at === 'alone' ? '' : at, world.pos.x, world.pos.z);
   beat = now;
 }, 100);
+// ---------------------------------------------------------------- the circle
+const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
+const sitting = () => friends.friends.filter((f) => f.at === TOGETHER).length;
+const until = (start: number) => {
+  const s = Math.max(0, Math.round((start - Date.now()) / 1000));
+  return s < 60 ? 'in less than a minute' : `in ${many(Math.round(s / 60), 'minute', 'minutes')}`;
+};
+/** One honest line about when the next circle is and who is really there. */
+function circleTime() {
+  const start = nextStart(Date.now()), n = sitting(), when = start <= Date.now() ? 'is under way by the lake' : `begins ${until(start)}`;
+  const who = n ? `. ${many(n, 'person is', 'people are')} there` : '';
+  return `${isDawn(start) ? 'A sunrise circle' : 'A sunset circle'} ${friends.live ? when + who : 'whenever you like'}`;
+}
+function circleSheet() {
+  const start = nextStart(Date.now()), n = sitting(), live = friends.live, on = start <= Date.now(), dawn = live ? isDawn(start) : new Date().getHours() < 14, [times, folk] = save.breathed, fire = world.visiting ? null : save.builds.find((b) => b.kind === 'fire');
+  openSheet(`<h2>Breathe together</h2><p class="sheet__sub">Six minutes of slow stretching and breathing round a fire by Long Lake, led by ${dawn ? 'Noor as the sun comes up' : 'Elin as the sun goes down'}. Nobody speaks, and nobody has a name.</p>
+    <div class="when"><b>${live ? (on ? 'Under way now' : `Begins ${until(start)}`) : 'Whenever you like'}</b><span>${live ? (n ? `${many(n, 'person is', 'people are')} sitting there` : 'Nobody is there yet. Somebody has to be first.') : `Only you and ${dawn ? 'Noor' : 'Elin'} here. Circles with other people need the online version.`}</span></div>
+    <button class="cta wide" id="goCircle">${live ? (on ? 'Join quietly' : 'Walk over and sit down') : 'Begin'}</button>
+    ${fire ? '<button class="ghost wide" id="ownCircle">At my own fire instead</button><p class="sheet__sub small">Friends who are visiting you can sit down with you.</p>' : ''}
+    ${times ? `<p class="sheet__sub small">You have sat in ${many(times, 'circle', 'circles')}${folk ? `, with ${many(folk, 'person', 'people')}` : ''}.</p>` : ''}
+    <p class="sheet__sub small">Only do what feels good in your own body. Sitting still and watching is welcome too.</p>`);
+  sheet.querySelector('#goCircle')!.addEventListener('click', () => {
+    closeSheet();
+    if (world.visiting) $('#goHome').click();
+    void world.circle.join(live ? 'lake' : 'alone');
+  });
+  sheet.querySelector('#ownCircle')?.addEventListener('click', () => {
+    closeSheet();
+    void world.goTo(fire!.x, fire!.z + 4, 0).then(() => world.circle.join('home', fire!));
+  });
+}
+/** By a fire: join the circle that is on there, or begin one. */
+function circleHere() {
+  const f = world.builds.nearest(['fire'], world.pos.x, world.pos.z, 6);
+  if (!f) return;
+  if (Math.hypot(f.save.x - LAKESIDE.x, f.save.z - LAKESIDE.z) < 1) return circleSheet();
+  const on = world.friends.find((q) => q.ring && Date.now() - q.ring.start < LENGTH * 1000 && Math.hypot(q.x - f.save.x, q.z - f.save.z) < 7);
+  const spot = { x: f.save.x, z: f.save.z };
+  if (on) void world.circle.join('home', spot, on.ring!.start, on.ring!.start % 2 === 0);
+  else {
+    // The last digit says which light it is, so that visitors see the same one.
+    const dawn = new Date().getHours() < 14, at = Math.floor((Date.now() + 12000) / 2) * 2 + (dawn ? 0 : 1);
+    void world.circle.join('home', spot, at, dawn);
+  }
+}
+function circleWho() {
+  const c = world.circle, n = c.company.length;
+  $('#circleWho').textContent = n ? `You, ${c.leaderName} and ${many(n, 'other person', 'other people')}` : `You and ${c.leaderName}`;
+}
+const words = (cue: string, line: string) => {
+  const box = $('.circle__words');
+  if ($('#circleCue').textContent === cue && $('#circleLine').textContent === line) return;
+  $('#circleCue').textContent = cue;
+  $('#circleLine').textContent = line;
+  box.classList.remove('is-new');
+  void box.offsetWidth;
+  box.classList.add('is-new');
+};
+world.circle.onMoment = (m, was) => {
+  const c = world.circle, el = $('#circle');
+  ui.classList.add('is-circle');
+  el.dataset.phase = m.phase;
+  el.classList.toggle('is-in', m.phase === 'breathe' && m.rising);
+  if (m.phase === 'settle') words('Find a place to sit', `${c.leaderName} will show you. Do as much or as little as you like.`);
+  else if (m.phase === 'breathe') {
+    const p = c.step;
+    words(p.cue, p.line);
+    if (was?.phase !== 'breathe' || was.rising !== m.rising) {
+      audio.chorus(m.rising, m.rising ? IN : OUT, c.company.length + 1, c.close);
+      buzz(m.rising ? 'soft' : 'tick');
+    }
+  } else if (m.phase === 'answer') {
+    words('Look', c.dawn ? 'The morning heard you.' : 'Lights, for everybody who breathed here.');
+    buzz('good');
+  } else if (m.phase === 'give') words('Leave something of today', c.company.length ? 'It goes to the person on your right. Somebody else’s comes to you.' : `${c.leaderName} has something for you too.`);
+};
+world.circle.onEnd = (e) => {
+  world.circle.leave();
+  ui.classList.remove('is-circle');
+  save.breathed = [save.breathed[0] + 1, save.breathed[1] + e.with];
+  if (e.got) save.handed = [...save.handed, { mood: e.got, note: `Given to me ${e.from === 'someone' ? 'by somebody I breathed with' : `by ${e.leader}`}, at ${e.dawn ? 'sunrise' : 'sunset'} by the lake` }].slice(-12);
+  world.store();
+  did('breathe');
+  const def = e.got ? MOOD_BY_ID[e.got] : null, line = e.with ? `${e.dawn ? 'Sunrise' : 'Sunset'}, breathing with ${many(e.with, 'other person', 'other people')}` : `${e.dawn ? 'Sunrise' : 'Sunset'} by the lake, with ${e.leader}`;
+  const url = e.picture ? URL.createObjectURL(e.picture) : '';
+  openSheet(`${url ? `<img class="kept__pic" src="${url}" alt="${esc(line)}" />` : ''}<h2>${e.with ? `${many(e.with, 'person', 'people')} breathed with you` : 'Just the two of you, this time'}</h2>
+    <p class="sheet__sub">${e.with ? 'You will not know who they were, and they will not know you. You were all there.' : `${e.leader} kept you company. Bring a friend next time, or come when the next circle begins.`}</p>
+    ${def ? `<p class="given" style="--c:${def.css}"><i></i><span>${e.from === 'someone' ? 'Somebody in the circle' : e.leader} gave you a seed of <strong>${def.name}</strong>. It will be planted when you are home.</span></p>` : ''}
+    <div class="row">${url ? '<button class="ghost" id="keepPic">Keep the picture</button>' : ''}<button class="cta" id="circleDone">Carry on</button></div>`);
+  sheet.querySelector('#circleDone')!.addEventListener('click', closeSheet);
+  sheet.querySelector('#keepPic')?.addEventListener('click', async () => {
+    closeSheet();
+    try {
+      await addShot(e.picture!, [], line, new Set(Object.values(save.guide)));
+    } catch {
+      toast('This picture could not be kept in your album. You can still share or save it.', true);
+    }
+    showShot(e.picture!, line);
+  });
+};
+{
+  const ring = $('#circleRing'), hold = (on: boolean) => {
+    world.circle.held = on && world.circle.on;
+    ring.classList.toggle('is-held', on);
+  };
+  ring.addEventListener('pointerdown', (e) => {
+    ring.setPointerCapture(e.pointerId);
+    hold(true);
+  });
+  for (const k of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) ring.addEventListener(k, () => hold(false));
+  ring.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || !world.circle.on || sheet.classList.contains('is-on')) return;
+    e.preventDefault();
+    if (!e.repeat) hold(true);
+  });
+  window.addEventListener('keyup', (e) => e.code === 'Space' && hold(false));
+  window.addEventListener('blur', () => hold(false));
+  $('#circleLeave').addEventListener('click', () => {
+    hold(false);
+    world.circle.leave();
+    ui.classList.remove('is-circle');
+    toast('You slip away quietly. Come back any time.', true);
+  });
+  // Nobody else here yet: no need to wait for the hour.
+  $('#circleNow').addEventListener('click', () => {
+    const at = world.circle.at;
+    if (!at || world.circle.company.length) return;
+    at.kind = 'alone';
+    at.start = Date.now() + 800;
+  });
+  document.querySelectorAll<HTMLElement>('[data-gift]').forEach((b) => b.addEventListener('click', () => {
+    world.circle.gift = Number(b.dataset.gift);
+    document.querySelectorAll('[data-gift]').forEach((o) => o.classList.toggle('is-on', o === b));
+    audio.plantFeeling();
+    buzz('soft');
+  }));
+  let last = '';
+  const fill = ring.querySelector('i')!, frame = () => {
+    requestAnimationFrame(frame);
+    const c = world.circle, m = c.m;
+    if (!c.on) return;
+    fill.style.transform = `scale(${0.4 + (m.phase === 'breathe' ? m.v : 0) * 0.6})`;
+    ring.style.setProperty('--close', c.close.toFixed(2));
+    circleWho();
+    const say = m.phase === 'breathe' ? (m.rising ? (c.took < 3 ? 'Hold, breathe in' : 'In') : c.took < 3 ? 'Let go, breathe out' : 'Out') : '';
+    if (say !== last) ring.querySelector('em')!.textContent = last = say;
+    if (m.phase === 'wait') {
+      const s = Math.max(0, Math.ceil(-c.t));
+      ui.classList.toggle('is-first', !c.company.length && c.shared && s > 8);
+      words(c.dawn ? 'The sun is not up yet' : 'The light is going', s > 90 ? `We begin in ${Math.round(s / 60)} minutes. Sit by the fire a while.` : `We begin in ${s > 10 ? `${Math.ceil(s / 10) * 10} seconds` : 'a moment'}.`);
+    } else ui.classList.remove('is-first');
+  };
+  frame();
+  $('#soon').addEventListener('click', () => {
+    audio.ui('open');
+    circleSheet();
+  });
+}
+/** Every second: is a circle about to begin, and is a seed waiting to be planted? */
+function circleTick() {
+  world.myPeer = friends.me;
+  const start = nextStart(Date.now()), n = sitting(), s = (start - Date.now()) / 1000, soon = $('#soon');
+  const show = friends.live && !world.circle.on && !world.evening.on && (s < 150 || n > 0);
+  soon.classList.toggle('is-on', show);
+  if (show) soon.querySelector('span')!.textContent = `${isDawn(start) ? 'Sunrise' : 'Sunset'} circle ${s <= 0 ? 'under way' : until(start)}${n ? ` · ${n} there` : ''}`;
+  if (save.handed.length && world.active && !world.visiting && !world.circle.on && !world.evening.on && !sheet.classList.contains('is-on') && Math.hypot(world.pos.x, world.pos.z) < 60) {
+    const g = save.handed[0];
+    if (world.plant(g.mood, g.note)) {
+      save.handed = save.handed.slice(1);
+      world.store();
+      toast(`The seed of ${MOOD_BY_ID[g.mood].name.toLowerCase()} you were given is in the ground.`, true);
+    }
+  }
+}
+window.setInterval(circleTick, 1000);
+
 if (import.meta.env.DEV) (window as unknown as { __world: World }).__world = world;
 
 // In the app, hand over from the still opening picture to the moving one as soon as it is there.
