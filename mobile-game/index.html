@@ -13,9 +13,71 @@
     <link rel="icon" type="image/png" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mood Garden: Quiet Forest</title>
+    <style>
+      /* The opening picture: two places in the forest, each in three layers of depth.
+         Only transforms and opacity move, so it stays smooth while the forest loads. */
+      html, body { background: #0e1622; }
+      .veil { position: fixed; inset: 0; overflow: hidden; background: #0e1622; transition: opacity 2.2s ease, visibility 2.2s; }
+      .veil.is-gone { opacity: 0; visibility: hidden; }
+      .veil__scene { --s: 108vmax; position: absolute; width: var(--s); height: var(--s); top: calc(50vh - var(--s) / 2); left: clamp(calc(100vw - 106vmax), calc(50vw - var(--fx) * var(--s)), -2vmax); opacity: 0; transition: opacity 1.8s ease; }
+      .veil__scene.is-on { opacity: 1; }
+      .veil__scene > * { position: absolute; inset: 0; will-change: transform; }
+      .veil img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      .v-far { animation: vfar 26s ease-in-out infinite alternate; }
+      .v-mid { animation: vmid 26s ease-in-out infinite alternate; }
+      .v-near { animation: vnear 26s ease-in-out infinite alternate; transform-origin: 50% 100%; }
+      @keyframes vfar { from { transform: translate3d(-.35%, 0, 0) scale(1.012); } to { transform: translate3d(.35%, .1%, 0) scale(1.03); } }
+      @keyframes vmid { from { transform: translate3d(-.8%, 0, 0) scale(1.02); } to { transform: translate3d(.8%, .2%, 0) scale(1.05); } }
+      @keyframes vnear { from { transform: translate3d(-1.5%, .2%, 0) scale(1.05); } to { transform: translate3d(1.5%, .8%, 0) scale(1.1); } }
+      .v-mist { inset: auto -60% auto -60% !important; top: 40% !important; height: 20%; background: radial-gradient(closest-side, var(--mist), transparent) 0 0 / 38% 100%, radial-gradient(closest-side, var(--mist), transparent) 40% 0 / 52% 80% no-repeat; animation: vmist 40s linear infinite alternate; }
+      .v-mist + .v-mist { top: 45% !important; animation-duration: 58s; animation-direction: alternate-reverse; }
+      @keyframes vmist { from { transform: translate3d(-9%, 0, 0); } to { transform: translate3d(9%, 0, 0); } }
+      .v-rays { background: repeating-linear-gradient(112deg, transparent 0 5%, rgba(255, 224, 150, .16) 8%, transparent 12% 17%); -webkit-mask: linear-gradient(transparent 8%, #000 30%, transparent 66%); mask: linear-gradient(transparent 8%, #000 30%, transparent 66%); animation: vrays 13s ease-in-out infinite alternate; }
+      @keyframes vrays { from { opacity: .35; transform: translate3d(-2%, 0, 0); } to { opacity: 1; transform: translate3d(2%, 0, 0); } }
+      .v-fire { position: absolute; left: 18.5%; top: 49%; width: 22.5%; height: 31%; overflow: hidden; }
+      .v-fire i { position: absolute; left: 0; top: 0; width: 1600%; height: 100%; background: url(./assets/splash/flame.webp) 0 0 / 100% 100%; animation: vfire 1.25s steps(16) infinite; }
+      @keyframes vfire { to { transform: translate3d(-100%, 0, 0); } }
+      .v-glow { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 150, 60, .5), rgba(255, 120, 40, .16) 45%, transparent); animation: vglow 1.7s ease-in-out infinite alternate; }
+      @keyframes vglow { 0% { opacity: .62; } 35% { opacity: .9; } 60% { opacity: .7; } 100% { opacity: 1; } }
+      .v-bit { position: absolute; animation: vbit var(--t) linear var(--d) infinite; opacity: 0; }
+      .v-bit.fly { width: .55vmax; height: .55vmax; border-radius: 50%; background: radial-gradient(closest-side, #fff6c8, rgba(255, 226, 120, .7) 35%, transparent); }
+      .v-bit.leaf { width: 1.2vmax; height: .72vmax; border-radius: 0 100% 0 100%; background: linear-gradient(120deg, #e0a437, #a8621d); }
+      @keyframes vbit { 0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(0) rotateX(0); } 12% { opacity: .95; } 50% { opacity: .55; } 85% { opacity: .9; } 100% { opacity: 0; transform: translate3d(var(--x), var(--y), 0) rotate(var(--r)) rotateX(var(--r)); } }
+      @media (prefers-reduced-motion: reduce) { .veil * { animation: none !important; } .v-bit { display: none; } }
+    </style>
   </head>
   <body>
     <canvas id="scene"></canvas>
+    <div class="veil" id="veil" aria-hidden="true"></div>
+    <script>
+      (function () {
+        var veil = document.getElementById('veil'), h = new Date().getHours(), at = './assets/splash/', left = 2;
+        var bits = function (kind, n) {
+          for (var s = '', i = 0; i < n; i++) {
+            var r = function (a, b) { return a + Math.random() * (b - a); }, leaf = kind === 'leaf', t = leaf ? r(9, 16) : r(7, 13);
+            s += '<i class="v-bit ' + kind + '" style="left:' + r(22, 78) + '%;top:' + (leaf ? r(4, 40) : r(34, 66)) + '%;--t:' + t + 's;--d:-' + r(0, t) + 's;--x:' + r(-9, 9) + 'vmax;--y:' + (leaf ? r(22, 40) : r(-9, 4)) + 'vmax;--r:' + (leaf ? r(200, 700) : 0) + 'deg"></i>';
+          }
+          return s;
+        };
+        var show = function (n) {
+          var s = document.createElement('div'), night = n === 'night', img = function (l) { return '<img alt="" src="' + at + n + '-' + l + '.webp" />'; };
+          s.className = 'veil__scene';
+          s.style.cssText = night ? '--fx:.41;--mist:rgba(150,175,205,.13)' : '--fx:.47;--mist:rgba(255,226,170,.42)';
+          s.innerHTML = '<div class="v-far">' + img('far') + '</div><div class="v-mist"></div><div class="v-mist"></div>' + (night ? '' : '<div class="v-rays"></div>')
+            + '<div class="v-mid">' + img('mid') + (night ? '<i class="v-glow" style="left:22%;top:41%;width:15%;height:15%;animation-duration:3.1s"></i><i class="v-glow" style="left:2%;top:34%;width:56%;height:56%"></i><div class="v-fire"><i></i></div>' : '') + '</div>'
+            + '<div class="v-near">' + img('near') + '</div>' + bits(night ? 'fly' : 'leaf', night ? 16 : 11);
+          veil.appendChild(s);
+          var all = [].slice.call(s.querySelectorAll('img')).map(function (i) { return i.decode ? i.decode().catch(function () {}) : 0; });
+          return Promise.all(all).then(function () {
+            s.classList.add('is-on');
+            window.dispatchEvent(new Event('veil'));
+            veil.dataset.on = '1';
+            if (--left > 0) setTimeout(function () { if (!veil.classList.contains('is-gone')) show(night ? 'gold' : 'night'); }, 9000);
+          });
+        };
+        show(h < 6 || h > 18 ? 'night' : 'gold');
+      })();
+    </script>
     <div id="ui"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

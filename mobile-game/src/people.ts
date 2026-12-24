@@ -135,6 +135,9 @@ export class Person {
   private gait = 0;
   private speed = 0;
   private once: { clip: Clip; t: number; len: number } | null = null;
+  /** 1 settles back into a sofa, 0 sits up. */
+  lean = 0;
+  private back = 0;
   private fidget = 9 + Math.random() * 9;
   private blinkIn = 1 + Math.random() * 3;
   private lid = 0;
@@ -324,6 +327,8 @@ export class Person {
       f.quaternion.copy(f.parent!.getWorldQuaternion(Q).invert().multiply(keep));
       f.updateMatrixWorld(true);
     }
+    this.back += ((this.lean && this.pose === 'sit' ? this.lean : 0) - this.back) * r;
+    if (this.back > 0.01) this.sinkBack(this.back);
     let hands = this.hands, aim: [THREE.Vector3, THREE.Vector3] | null = null;
     if (this.uke) {
       const chest = this.root.worldToLocal(this.bones.Spine2.getWorldPosition(P)), y = chest.y - 0.17, z = chest.z + 0.25, beat = this.time * 7.2;
@@ -406,7 +411,7 @@ export class Person {
     o.rotation.set(t === 'mug' ? -this.busyHands * 0.55 : 0, 0, 0);
   }
   /** Turn a hand so its fingers lie one way and its palm faces another. */
-  private palm(side: 'L' | 'R', fingers: THREE.Vector3, face: THREE.Vector3) {
+  private palm(side: 'L' | 'R', fingers: THREE.Vector3, face: THREE.Vector3, much = this.reach) {
     const H = this.bones[`${side}_Hand`], f2 = this.bones[`${side}_Finger2`], f1 = this.bones[`${side}_Finger1`], f4 = this.bones[`${side}_Finger4`];
     if (!H || !f2 || !f1 || !f4) return;
     const frame = (f: THREE.Vector3, n: THREE.Vector3) => {
@@ -416,7 +421,7 @@ export class Person {
     const f = f2.getWorldPosition(new THREE.Vector3()).sub(H.getWorldPosition(P)), across = f1.getWorldPosition(new THREE.Vector3()).sub(f4.getWorldPosition(P));
     const n = f.clone().cross(across).multiplyScalar(side === 'L' ? 1 : -1);
     const q = frame(fingers, face).multiply(frame(f, n).invert());
-    if (this.reach < 0.98) q.slerp(new THREE.Quaternion(), 1 - this.reach);
+    if (much < 0.98) q.slerp(new THREE.Quaternion(), 1 - much);
     const up = H.parent!.getWorldQuaternion(new THREE.Quaternion()), inv = up.clone().invert();
     H.quaternion.premultiply(inv.multiply(q).multiply(up));
     H.updateMatrixWorld(true);
@@ -432,8 +437,9 @@ export class Person {
     if (this.task || this.uke || this.up || this.hands) return;
     for (const [side, s] of [['L', 1], ['R', -1]] as const) {
       const knee = this.root.worldToLocal(this.bones[`${side}_Calf`].getWorldPosition(new THREE.Vector3()));
-      this.limb(side, 'UpperArm', 'Forearm', 'Hand', at(knee.x * 0.8, knee.y + 0.085, knee.z - 0.05), this.dir(s, -0.8, -0.6), k);
-      this.point(side, this.dir(s * 0.25, -0.35, 1));
+      this.limb(side, 'UpperArm', 'Forearm', 'Hand', at(knee.x * 0.84, knee.y + 0.1, knee.z - 0.085), this.dir(s, -0.8, -0.6), k);
+      // Fingers draped over the knee.
+      this.palm(side, this.dir(s * 0.42, -0.52, 0.85), this.dir(-s * 0.1, -1, -0.5), k);
     }
   }
   /** Turn a foot so its toes lie along a direction. */
@@ -482,10 +488,34 @@ export class Person {
     const b = Math.sin(this.time * 1.15) * 0.5 + 0.5, sp = this.bones.Spine2;
     if (sp) sp.scale.setScalar(1 + b * 0.018);
     const at = (x: number, y: number, z: number) => this.root.localToWorld(new THREE.Vector3(x, y, z));
-    this.arm('L', at(0.16, this.top + 0.245 + b * 0.012, 0.07));
-    this.arm('R', at(0.1, this.top + 0.25 + b * 0.012, -0.06));
-    this.point('L', this.dir(-0.15, -0.12, -1));
-    this.point('R', this.dir(-0.15, -0.12, 1));
+    // One hand rests on the belly and rises with it; the other lies open on the ground.
+    this.limb('R', 'UpperArm', 'Forearm', 'Hand', at(0.1, this.top + 0.235 + b * 0.014, -0.05), this.dir(-0.25, -0.55, -1), 1);
+    this.palm('R', this.dir(-0.35, -0.16, 1), this.dir(0.05, -1, -0.1), 1);
+    this.limb('L', 'UpperArm', 'Forearm', 'Hand', at(0, this.top + 0.055, 0.315), this.dir(0, -0.35, 1), 1);
+    this.palm('L', this.dir(-1, -0.1, 0.1), this.dir(0, -0.75, -0.65), 1);
+    // Ankles loosely crossed, the head rolled a little to one side.
+    for (const [side, z, y] of [['L', -0.015, 0.075], ['R', 0.045, 0.165]] as const) {
+      const f = this.root.worldToLocal(this.bones[`${side}_Foot`].getWorldPosition(new THREE.Vector3()));
+      this.limb(side, 'Thigh', 'Calf', 'Foot', at(f.x + 0.03, this.top + y, z), this.dir(0, 1, side === 'L' ? 0.25 : -0.25), 1);
+    }
+    if (this.dozing) this.roll(this.head, 0.3);
+  }
+  /** Sitting back into a sofa: the spine eases into the cushions, hands loose on the thighs. */
+  private sinkBack(k: number) {
+    for (const [n, a] of [['Spine', -0.17], ['Spine1', -0.1], ['Neck', 0.11], ['Head', 0.09]] as const) if (this.bones[n]) this.bend(this.bones[n], 0, a * k, 0);
+    if (this.task || this.uke || this.up || this.hands || this.once) return;
+    for (const [side, s] of [['L', 1], ['R', -1]] as const) {
+      const hip = this.root.worldToLocal(this.bones[`${side}_Thigh`].getWorldPosition(new THREE.Vector3())), knee = this.root.worldToLocal(this.bones[`${side}_Calf`].getWorldPosition(new THREE.Vector3())), t = s > 0 ? 0.46 : 0.6;
+      this.limb(side, 'UpperArm', 'Forearm', 'Hand', this.root.localToWorld(new THREE.Vector3(hip.x + (knee.x - hip.x) * t + s * 0.015, hip.y + (knee.y - hip.y) * t + 0.095, hip.z + (knee.z - hip.z) * t)), this.dir(s, -0.7, -0.5), k);
+      this.palm(side, this.dir(-s * 0.32, -0.2, 1), this.dir(0, -1, -0.15), k);
+    }
+  }
+  /** Roll a lying head about the length of the body. */
+  private roll(b: THREE.Object3D, a: number) {
+    if (!b?.parent) return;
+    const up = b.parent.getWorldQuaternion(new THREE.Quaternion()), inv = up.clone().invert();
+    b.quaternion.premultiply(inv.multiply(new THREE.Quaternion().setFromAxisAngle(this.dir(1, 0, 0), a)).multiply(up));
+    b.updateMatrixWorld(true);
   }
   /** Rest a hand on a point, elbow low and out. */
   private arm(side: 'L' | 'R', target: THREE.Vector3) {

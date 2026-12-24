@@ -9,7 +9,7 @@ import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
 import { PEOPLE, PERSON, type PersonId } from './cast';
 import { FINDS, type FindDef } from './finds';
-import { LEVELS, progress } from './levels';
+import { LEVELS, closed, progress } from './levels';
 import { PIECES } from './tunes';
 import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './friends';
 import { GUIDE, PAGE } from './guide';
@@ -77,6 +77,7 @@ ui.innerHTML = `
   <div class="splash" id="splash">
     <div class="splash__kicker">A forest that grows from how you feel</div>
     <h1>Mood <em>Garden</em></h1>
+    <div class="splash__sub">Quiet Forest</div>
     <p id="loadText">Opening the sky</p>
     <div class="splash__bar"><i id="loadBar"></i></div>
     <button id="begin" hidden>${isNew ? 'Step into the clearing' : 'Return to your grove'}</button>
@@ -85,6 +86,12 @@ ui.innerHTML = `
 
 let toastTimer = 0;
 const queue: string[] = [];
+/** Whatever was waiting its turn, once you are not in the middle of something with someone. */
+function speakNext() {
+  if (!queue.length || $('#toast').classList.contains('is-on')) return;
+  if (world.doings?.partner) window.setTimeout(speakNext, 1500);
+  else toast(queue.shift()!);
+}
 function toast(text: string, now = false) {
   const el = $('#toast');
   if (!now && el.classList.contains('is-on')) {
@@ -96,8 +103,7 @@ function toast(text: string, now = false) {
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     el.classList.remove('is-on');
-    const next = queue.shift();
-    if (next) window.setTimeout(() => toast(next), 500);
+    window.setTimeout(speakNext, 500);
   }, 4600);
 }
 
@@ -150,8 +156,13 @@ const ARRIVED: Record<string, string> = {
 function met(id: string) {
   if (save.met.includes(id)) return;
   save.met.push(id);
-  if (world.active) toast(ARRIVED[id]);
+  if (world.active) quietly(ARRIVED[id]);
   else pendingArrivals.push(id);
+}
+/** News that can wait until you are done with whoever you are with. */
+function quietly(text: string) {
+  if (world.doings?.partner) window.setTimeout(() => quietly(text), 2500);
+  else toast(text);
 }
 const pendingArrivals: string[] = [];
 function did(d: Deed) {
@@ -187,10 +198,10 @@ async function pick(id: PersonId) {
 }
 /** Headphones, a shawl, a hat: whatever they feel like. */
 function wardrobe() {
-  const w = save.wear, no = CLASH[picking] ?? [];
-  const row = (slot: 'head' | 'neck' | 'face', name: string, list: readonly string[]) => `<div><small>${name}</small><p>${list.filter((q) => !no.includes(q)).map((q) => `<button data-slot="${slot}" data-v="${q}" class="${w[slot] === q || (q === 'none' && no.includes(w[slot])) ? 'is-on' : ''}">${WEAR_NAMES[q]}</button>`).join('')}</p></div>`;
+  const w = save.wear, no = CLASH[picking] ?? [], shut = (q: string) => (closed(q, save) ? 'is-shut' : '');
+  const row = (slot: 'head' | 'neck' | 'face', name: string, list: readonly string[]) => `<div><small>${name}</small><p>${list.filter((q) => !no.includes(q)).map((q) => `<button data-slot="${slot}" data-v="${q}" class="${w[slot] === q || (q === 'none' && no.includes(w[slot])) ? 'is-on' : shut(q)}">${WEAR_NAMES[q]}</button>`).join('')}</p></div>`;
   $('#wear').innerHTML = row('head', 'Head', HEADS) + row('neck', 'Shoulders', NECKS) + row('face', 'Face', FACES)
-    + `<div><small>Wool</small><p>${DYES.map((d) => `<button data-slot="dye" data-v="${d}" class="dye ${w.dye === d ? 'is-on' : ''}" style="--dye:${DYE_CSS[d]}" aria-label="${WEAR_NAMES[d]}"></button>`).join('')}</p></div>`;
+    + `<div><small>Wool</small><p>${DYES.map((d) => `<button data-slot="dye" data-v="${d}" class="dye ${w.dye === d ? 'is-on' : shut(d)}" style="--dye:${DYE_CSS[d]}" aria-label="${WEAR_NAMES[d]}"></button>`).join('')}</p></div>`;
 }
 function wearing(on: boolean) {
   $('#choose').classList.toggle('is-wear', on);
@@ -205,6 +216,11 @@ $('#wearBtn').addEventListener('click', () => {
 $('#wear').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
   if (!b) return;
+  const not = closed(b.dataset.v!, save);
+  if (not && !b.classList.contains('is-on')) {
+    toast(`${WEAR_NAMES[b.dataset.v!]}. ${not}.`, true);
+    return;
+  }
   audio.rustle();
   world.dress(tidyWear({ ...save.wear, [b.dataset.slot!]: b.dataset.v }));
   wardrobe();
@@ -671,7 +687,7 @@ let actionList: Action[] = [];
 function showActions(list: Action[]) {
   actionList = list;
   const box = $('#actions');
-  box.innerHTML = list.map((a, i) => `<button class="${i ? '' : 'is-main'}" data-act="${a.id}">${esc(a.label)}</button>`).join('');
+  box.innerHTML = list.map((a, i) => `<button class="${a.shut ? 'is-shut' : i ? '' : 'is-main'}" data-act="${a.id}">${esc(a.label)}${a.shut ? `<small>Level ${/\d+/.exec(a.shut)![0]}</small>` : ''}</button>`).join('');
   box.classList.toggle('is-on', list.length > 0);
   ui.style.setProperty('--acts', `${list.length ? box.offsetHeight + 12 : 0}px`);
   ui.classList.toggle('is-boat', world.boat.aboard);
@@ -1087,6 +1103,10 @@ window.setInterval(() => {
 }, 100);
 if (import.meta.env.DEV) (window as unknown as { __world: World }).__world = world;
 
+// In the app, hand over from the still opening picture to the moving one as soon as it is there.
+if (document.getElementById('veil')?.dataset.on) ready();
+else window.addEventListener('veil', () => ready(), { once: true });
+
 world
   .load((p, label) => {
     $('#loadBar').style.transform = `scaleX(${p})`;
@@ -1111,6 +1131,10 @@ $('#begin').addEventListener('click', () => {
   audio.setVolumes(save.sound ? 0.85 : 0, save.settings.music ? 0.6 : 0);
   audio.ui('click');
   $('#splash').classList.add('is-gone');
+  // The picture opens into the forest itself.
+  const veil = document.getElementById('veil');
+  veil?.classList.add('is-gone');
+  window.setTimeout(() => veil?.remove(), 2400);
   ui.classList.add('is-live');
   world.active = true;
   refresh();
@@ -1155,9 +1179,13 @@ $('#drift').addEventListener('click', () => {
 });
 showView(world.view);
 $('#actions').addEventListener('click', (e) => {
-  const a = actionList.find((q) => q.id === (e.target as HTMLElement).dataset.act);
+  const a = actionList.find((q) => q.id === (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act);
   if (!a) return;
   audio.ui('click');
+  if (a.shut) {
+    toast(`${a.label}. ${a.shut}.`, true);
+    return;
+  }
   world.act(a.id);
 });
 $('#placeNo').addEventListener('click', () => world.finishBuild(false));

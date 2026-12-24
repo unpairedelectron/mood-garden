@@ -52,6 +52,9 @@ export class Post {
         if (uGlow > .5) c += texture2D(tBloom, vUv).rgb * .34 + texture2D(tShaft, vUv).rgb * uTint;
         c *= uExposure;
         float l = dot(c, vec3(.2126, .7152, .0722));
+        // Open the shade a little, as an eye would, and keep a clear sky from turning to paint.
+        c *= 1. + .6 * exp(-l * 11.);
+        c = mix(c, vec3(l), clamp((c.b - max(c.r, c.g)) * .9, 0., .26));
         c = mix(vec3(l), c, uSat);
         c *= mix(vec3(.95, .99, 1.06), vec3(1.05, 1., .94), smoothstep(0., .7, l));
         c = mix(c, c * vec3(1.08, 1., .88), uWarm);

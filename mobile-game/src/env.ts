@@ -140,10 +140,10 @@ type SkyId = 'night' | 'morning' | 'day' | 'sunset';
 interface SkyInfo { u: number; elevation: number; fog: number[]; fogSun: number[]; zenith: number[] }
 interface Look { sun: [number, number, number]; power: number; ambient: number; gain: number; fog: number; mist: number; az: number; el: number; noon: number; exposure: number }
 const LOOKS: Record<SkyId, Look> = {
-  morning: { sun: [1, 0.84, 0.62], power: 5.2, ambient: 1.35, gain: 0.8, fog: 0.0085, mist: 0.75, az: -0.5, el: 24, noon: 7.4, exposure: 1.05 },
-  day: { sun: [1, 0.95, 0.86], power: 8.2, ambient: 1.9, gain: 1.1, fog: 0.0036, mist: 0, az: 0.5, el: 47, noon: 12.9, exposure: 1 },
-  sunset: { sun: [1, 0.6, 0.32], power: 6.2, ambient: 1.15, gain: 0.85, fog: 0.0058, mist: 0.07, az: 1.75, el: 13, noon: 18.1, exposure: 1.1 },
-  night: { sun: [0.5, 0.66, 1], power: 2, ambient: 0.75, gain: 0.2, fog: 0.0062, mist: 0.35, az: -1.2, el: 48, noon: 0.6, exposure: 1.35 },
+  morning: { sun: [1, 0.84, 0.62], power: 5.2, ambient: 1.6, gain: 0.74, fog: 0.007, mist: 0.55, az: -0.5, el: 24, noon: 7.4, exposure: 1.05 },
+  day: { sun: [1, 0.95, 0.86], power: 7.6, ambient: 2.6, gain: 1.04, fog: 0.0036, mist: 0, az: 0.5, el: 47, noon: 12.9, exposure: 1 },
+  sunset: { sun: [1, 0.58, 0.3], power: 7.4, ambient: 2.1, gain: 0.95, fog: 0.0058, mist: 0.07, az: 1.75, el: 13, noon: 18.1, exposure: 1.2 },
+  night: { sun: [0.5, 0.66, 1], power: 3.8, ambient: 1.75, gain: 0.2, fog: 0.0062, mist: 0.35, az: -1.2, el: 48, noon: 0.6, exposure: 1.35 },
 };
 // [from, to, start hour, end hour] of each cross-fade.
 const FADES: [SkyId, SkyId, number, number][] = [
@@ -430,6 +430,10 @@ export class Environment {
     const am = mix(f.a === 'morning' ? 1 : 0, f.b === 'morning' ? 1 : 0) * (1 - cl);
     fs.multiply(this.c2.setRGB(1 + 0.32 * am, 1 + 0.06 * am, 1 - 0.24 * am));
     fog.multiply(this.c2.setRGB(1 - 0.06 * am, 1 - 0.03 * am, 1 + 0.03 * am));
+    // The last sun turns the air gold, and the far trees with it.
+    const ev = mix(f.a === 'sunset' ? 1 : 0, f.b === 'sunset' ? 1 : 0) * (1 - cl);
+    fs.multiply(this.c2.setRGB(1 + 0.4 * ev, 1 + 0.02 * ev, 1 - 0.34 * ev));
+    fog.multiply(this.c2.setRGB(1 + 0.16 * ev, 1 - 0.02 * ev, 1 - 0.1 * ev));
     const lift = 1 + 0.25 * (1 - night) * (1 - cl) * (1 - dusk);
     fog.multiplyScalar(lift);
     fs.multiplyScalar(lift);

@@ -295,8 +295,10 @@ export interface Live { save: BuildSave; root: THREE.Group; y: number; t: number
 export class Builds {
   readonly group = new THREE.Group();
   readonly list: Live[] = [];
-  readonly fireLight = new THREE.PointLight(new THREE.Color(1, 0.47, 0.17), 0, 15, 1.7);
+  readonly fireLight = new THREE.PointLight(new THREE.Color(1, 0.5, 0.2), 0, 21, 1.55);
   readonly lampLight = new THREE.PointLight(new THREE.Color(1, 0.58, 0.26), 0, 9, 1.4);
+  /** The lamp inside the nearest hut, so a window is lit and a room is never dead. */
+  readonly roomLight = new THREE.PointLight(new THREE.Color(1, 0.62, 0.32), 0, 6.5, 1.2);
   readonly px = { value: 800 };
   onKnock: () => void = () => {};
   private mats = {} as Record<Mat, THREE.Material>;
@@ -313,11 +315,11 @@ export class Builds {
   private knockIn = 0;
 
   constructor() {
-    this.group.add(this.fireLight, this.lampLight);
+    this.group.add(this.fireLight, this.lampLight, this.roomLight);
     this.halo = new THREE.ShaderMaterial({
       ...ADD, uniforms: { uNight: U.uNight, uSize: { value: 1.5 } },
-      vertexShader: 'uniform float uSize; varying vec2 vU; void main() { vU = position.xy * 2.; vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.); c.xy += position.xy * uSize; c.z += .15; gl_Position = projectionMatrix * c; }',
-      fragmentShader: 'varying vec2 vU; uniform float uNight; void main() { float d = length(vU); float a = pow(max(1. - d, 0.), 3.) * (.12 + .88 * uNight); gl_FragColor = vec4(vec3(1., .56, .2) * a * 1.5, 0.); }',
+      vertexShader: 'uniform float uSize; varying vec2 vU; varying float vN; void main() { vU = position.xy * 2.; vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.); c.xy += position.xy * uSize; c.z += .15; vN = smoothstep(1., 4.5, -c.z); gl_Position = projectionMatrix * c; }',
+      fragmentShader: 'varying vec2 vU; varying float vN; uniform float uNight; void main() { float d = length(vU); float a = pow(max(1. - d, 0.), 3.) * vN * (.12 + .88 * uNight); gl_FragColor = vec4(vec3(1., .56, .2) * a * 1.5, 0.); }',
     });
     this.bigHalo = this.halo.clone();
     this.bigHalo.uniforms = { uNight: U.uNight, uSize: { value: 4.2 } };
@@ -565,6 +567,13 @@ export class Builds {
     const L = (lamp as Live | null)?.lamp ?? this.carry;
     if (L) this.lampLight.position.copy(L).y += 0.12;
     this.lampLight.intensity = L ? Math.min(1, (40 - (lamp ? ld : 0)) / 8) * (0.8 + dark * 6.5) : 0;
+    let room: Live | null = null, rd = 34;
+    for (const l of this.list) if (isHut(l.save.kind) && l.t >= 1) {
+      const d = Math.hypot(l.save.x - p.x, l.save.z - p.z);
+      if (d < rd) { rd = d; room = l; }
+    }
+    if (room) this.roomLight.position.set(room.save.x, room.y + 1.75, room.save.z);
+    this.roomLight.intensity = room ? Math.min(1, (34 - rd) / 8) * (1.1 + dark * 5.5) : 0;
     this.fireAt = f ? f.pos : null;
     /** 0..1, how loud the nearest fire is. */
     this.fireNear = f ? Math.max(0, 1 - fd / 11) : 0;

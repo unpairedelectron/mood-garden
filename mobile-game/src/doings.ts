@@ -20,6 +20,7 @@ interface Errand { kind: ErrandKind; who: PersonId; got: number; spots: { x: num
 
 const secs = (s: string) => 1.7 + s.length * 0.052;
 const pick = <T>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
+const UP = new THREE.Vector3(0, 1, 0);
 const V = new THREE.Vector3();
 /** When bread on a stick is done, and when it is overdone. */
 export const GOLDEN = 7, DARK = 14;
@@ -66,7 +67,10 @@ export class Doings {
     this.drops = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xbfd6e6, size: 0.016, transparent: true, opacity: 0.75, depthWrite: false, fog: false }));
     this.drops.frustumCulled = false;
     this.drops.visible = false;
-    this.group.add(this.drops);
+    this.ring.visible = false;
+    this.ring.renderOrder = 3;
+    this.ring.layers.set(1);
+    this.group.add(this.drops, this.ring);
     const cup = new THREE.LatheGeometry([[0, 0.002], [0.036, 0.002], [0.039, 0.006], [0.0395, 0.082], [0.041, 0.085], [0.0375, 0.085], [0.036, 0.01], [0, 0.008]].map(([x, y]) => new THREE.Vector2(x, y)), 28);
     const rim = new THREE.TorusGeometry(0.0395, 0.0018, 6, 28).rotateX(Math.PI / 2).translate(0, 0.085, 0), ear = new THREE.TorusGeometry(0.024, 0.0042, 8, 18, Math.PI * 1.1).rotateZ(-Math.PI * 0.55).scale(0.8, 1, 1).translate(0.04, 0.045, 0), tea = new THREE.CircleGeometry(0.0365, 24).rotateX(-Math.PI / 2).translate(0, 0.07, 0);
     this.mugGeo = [cup, rim, ear, tea];
@@ -291,13 +295,12 @@ export class Doings {
           const d = Math.hypot(w.pos.x - a.pos.x, w.pos.z - a.pos.z) || 1, r = { deer: 0.72, stag: 0.95, fox: 0.6 }[a.kind];
           this.stroking = { a, t: 0, x: a.pos.x + ((w.pos.x - a.pos.x) / d) * r, z: a.pos.z + ((w.pos.z - a.pos.z) / d) * r };
           a.hold = 9;
-          w.aside(a.pos, 2.9);
           w.ev.deed('stroke');
         }
         return true;
       }
       case 'apple': {
-        const a = w.closest(9);
+        const a = w.meant && !w.meant.gone ? w.meant : w.closest(9);
         if (a) this.offer(a);
         return true;
       }
@@ -523,12 +526,32 @@ export class Doings {
   }
 
   // ---------------------------------------------------------------- animals
+  /** Whoever you are busy with, so the camera can keep you both in the picture. */
+  get partner(): { x: number; z: number; long: number } | null {
+    const a = this.apple?.a ?? this.stroking?.a;
+    if (a) return { x: a.pos.x, z: a.pos.z, long: { deer: 0.7, stag: 0.95, fox: 0.45 }[a.kind] };
+    const t = this.talk?.p.root.position;
+    return t && !this.w.seat ? { x: t.x, z: t.z, long: 0.35 } : null;
+  }
+  /** A soft ring of light under the animal you mean. */
+  private ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+  private mark(dt: number) {
+    const a = this.apple?.a ?? this.w.meant, m = this.ring.material as THREE.MeshBasicMaterial, on = a && !a.gone && !this.w.photo ? 0.42 + 0.16 * Math.sin(U.uTime.value * 2.6) : 0;
+    m.opacity += (on - m.opacity) * Math.min(1, dt * 5);
+    this.ring.visible = m.opacity > 0.01;
+    if (!a) return;
+    const s = { deer: 0.8, stag: 1.1, fox: 0.55 }[a.kind];
+    this.ring.scale.set(s, 1, s);
+    this.ring.position.set(a.pos.x, a.pos.y + 0.05, a.pos.z);
+    // Lie along the slope.
+    const e = 0.5, nx = heightAt(a.pos.x - e, a.pos.z) - heightAt(a.pos.x + e, a.pos.z), nz = heightAt(a.pos.x, a.pos.z - e) - heightAt(a.pos.x, a.pos.z + e);
+    this.ring.quaternion.setFromUnitVectors(UP, V.set(nx, 2 * e, nz).normalize());
+  }
   /** Hold out an apple. One that knows you eats from your hand; a shy one gets it rolled over. */
   offer(a: Animal) {
     const w = this.w, me = this.me, trust = a.kin?.trust ?? 0, hand = !!me && trust >= 2;
     this.drop();
     this.face(a.pos.x, a.pos.z);
-    w.aside(a.pos, 3, -0.08);
     const o = w.builds.prop('apple');
     o.scale.multiplyScalar(1.15);
     const wrap = new THREE.Group();
@@ -554,7 +577,7 @@ export class Doings {
     if (hand) {
       if (a.kind === 'fox') w.crouch = 40;
       a.offer(this.muzzle(new THREE.Vector3()), true);
-      w.ev.toast('Hold your hand out flat, and stay still.');
+      w.ev.toast(`${a.kin?.name || { deer: 'The deer', stag: 'The stag', fox: 'The fox' }[a.kind]} has seen the apple. Hold still.`, true);
       return;
     }
     const d = Math.min(2.4, Math.hypot(a.pos.x - w.pos.x, a.pos.z - w.pos.z) * 0.6), k = Math.atan2(a.pos.x - w.pos.x, a.pos.z - w.pos.z), x = w.pos.x + Math.sin(k) * d, z = w.pos.z + Math.cos(k) * d, to = new THREE.Vector3(x, heightAt(x, z) + 0.02, z);
@@ -564,7 +587,7 @@ export class Doings {
       const from = me ? me.itemAt(new THREE.Vector3()) : V.copy(w.pos).setY(w.pos.y + 1).clone();
       me?.busyWith(null);
       this.throw(wrap, from, to, 0.8, 0.35, () => a.offer(to));
-      w.ev.toast('You roll it over. Stay still and let it come.');
+      w.ev.toast('You roll it over. Stay still and let it come.', true);
     });
   }
   /** The spot on the ground under your open hand. */
@@ -630,6 +653,7 @@ export class Doings {
       this.gust = Math.max(0, this.gust - dt / 5);
       U.uWind.value += Math.sin(this.gust * Math.PI) * dt * 2.2;
     }
+    this.mark(dt);
     const A = this.apple;
     if (A) {
       A.t += dt;
@@ -673,6 +697,7 @@ export class Doings {
       }
     }
     if (this.talk) this.gaze = this.talk.p.head.getWorldPosition(this.gaze ?? new THREE.Vector3());
+    else if (this.apple) this.gaze = (this.gaze ?? new THREE.Vector3()).copy(this.apple.a.pos).add(V.set(0, { deer: 1, stag: 1.5, fox: 0.4 }[this.apple.a.kind], 0));
     else if (!this.busy && !this.stroking) this.gaze = null;
   }
   private sprinkle(dt: number) {
