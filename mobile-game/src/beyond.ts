@@ -3,7 +3,9 @@
 
 import * as THREE from 'three';
 import { box, grain, line, log, type Parts } from './builds';
+import { PAST, doorOpens, pagesRead } from './before';
 import { PERSON, type PersonId } from './cast';
+import type { LifeId } from './lives';
 import { natural, U } from './env';
 import { Beast, type BeastKind } from './farm';
 import { buzz } from './native';
@@ -69,21 +71,21 @@ export function pierAt(x: number, z: number): number | null {
 const DECK = 8.4, TOP = yard('tower') + DECK;
 
 // -------------------------------------------------------------- who lives there
-interface Folk { id: PersonId; place: PlaceId; x: number; z: number; face: number; pose: Person['pose']; top: number; lift?: number; /** Sits at the camp fire, on this log. */ log?: number }
+interface Folk { id: LifeId; place: PlaceId; x: number; z: number; face: number; pose: Person['pose']; top: number; lift?: number; /** Sits at the camp fire, on this log. */ log?: number }
 const legs = (k: number): [number, number] => [C.x + Math.sin(k) * 2.2, C.z + Math.cos(k) * 2.2];
-const FOLK: Folk[] = (() => {
-  const [mx, mz] = bank(SPRING, 0.25, 0.32), [jx, jz] = legs(2.1), [tx, tz] = legs(-2.1), [ix, iz] = onPier(8.6, -0.45), S: Folk[] = [
-    { id: 'anton', place: 'falls', x: F.x - 6.2, z: F.z - 1.8, face: heading(F.x - 6.2, F.z - 1.8, CLIFF.x, CLIFF.z), pose: 'sit', top: 0.44 },
-    { id: 'ingrid', place: 'tower', x: T.x - 3, z: T.z + 3.1, face: heading(0, 0, -1, 0.7), pose: 'stand', top: 0.5 },
-    { id: 'walt', place: 'farm', x: G.x - 4.6, z: G.z - 1.2, face: heading(0, 0, -1, 0.1), pose: 'stand', top: 0.5 },
-    { id: 'soraya', place: 'stones', x: R.x - 11, z: R.z - 3.4, face: heading(R.x - 11, R.z - 3.4, R.x, R.z), pose: 'floor', top: 0.06 },
-    { id: 'jonah', place: 'camp', x: jx, z: jz, face: 2.1 + Math.PI, pose: 'sit', top: 0.41, log: 1 },
-    { id: 'talia', place: 'camp', x: tx, z: tz, face: -2.1 + Math.PI, pose: 'sway', top: 0.41, log: 2 },
-    { id: 'maud', place: 'springs', x: mx, z: mz, face: heading(mx, mz, SPRING.x, SPRING.z), pose: 'sit', top: 0.1 },
-    { id: 'idris', place: 'lake', x: ix, z: iz, face: Math.atan2(PIER.dz, -PIER.dx), pose: 'sit', top: 0.05, lift: PIER.y },
-    { id: 'mei', place: 'tree', x: M.x + 2.6, z: M.z + 3.4, face: heading(0, 0, 1, 1), pose: 'stand', top: 0.5 },
+/** The three who are here now, where they are when they are not with you. */
+const FOLK: Folk[] = [
+  { id: 'elin', place: 'camp', x: legs(2.1)[0], z: legs(2.1)[1], face: 2.1 + Math.PI, pose: 'sit', top: 0.41, log: 1 },
+  { id: 'arthur', place: 'farm', x: G.x - 4.6, z: G.z - 1.2, face: heading(0, 0, -1, 0.1), pose: 'stand', top: 0.5 },
+  { id: 'noor', place: 'tower', x: T.x - 3, z: T.z + 3.1, face: heading(0, 0, -1, 0.7), pose: 'stand', top: 0.5 },
+];
+/** And where the nine who were here before left something to read: on an old stump, a little out of the way. */
+export const LEFT: { id: PersonId; x: number; z: number }[] = (() => {
+  const [mx, mz] = bank(SPRING, 0.62, 1.7), at = (k: number, d: number): [number, number] => [C.x + Math.sin(k) * d, C.z + Math.cos(k) * d], [jx, jz] = at(1.45, 4.6), [tx, tz] = at(-1.35, 4.5);
+  return [
+    { id: 'anton', x: F.x - 5.6, z: F.z - 0.9 }, { id: 'ingrid', x: T.x - 1.4, z: T.z + 5.2 }, { id: 'walt', x: G.x - 7, z: G.z + 1.8 }, { id: 'soraya', x: R.x - 9.6, z: R.z - 4.8 },
+    { id: 'jonah', x: jx, z: jz }, { id: 'talia', x: tx, z: tz }, { id: 'maud', x: mx, z: mz }, { id: 'idris', x: L.x + 1.2, z: L.z + 2.6 }, { id: 'mei', x: M.x + 2.9, z: M.z + 3.6 },
   ];
-  return S;
 })();
 const STONES = Array.from({ length: 7 }, (_, i) => {
   const a = (i / 7) * Math.PI * 2 + 0.35;
@@ -97,11 +99,13 @@ const BARN = { x: G.x + 6.5, z: G.z - 4, rot: -Math.PI / 2, w: 4.3, d: 5.4, h: 3
 const PADDOCK = { x: G.x - 1.5, z: G.z + 12.5, w: 9.5, d: 6 };
 
 interface Site { place: Place; root: THREE.Group; state: 'none' | 'loading' | 'ready'; walls: [number, number, number][] }
+interface Leaf { id: PersonId; x: number; z: number; o: THREE.Group; book: THREE.Object3D; halo: THREE.Sprite; parcel: THREE.Object3D | null }
 interface Local { f: Folk; p: Person | null; coming: boolean; greeted: boolean; wait: number }
 
 export class Beyond {
   readonly group = new THREE.Group();
   readonly locals: Local[] = FOLK.map((f) => ({ f, p: null, coming: false, greeted: false, wait: 0 }));
+  readonly leaves: Leaf[] = [];
   readonly beasts: Beast[] = [];
   /** Standing on the watchtower. */
   up = false;
@@ -744,6 +748,7 @@ export class Beyond {
     for (const [id, r] of [['clock', 0.36], ['phone', 0.2], ['tv', 0.42], ['cat', 0.42], ['horse', 0.95], ['ship', 0.9]] as const) if (this.things.get(id)?.o && near(SECRET[id].x, SECRET[id].z)) o.push([SECRET[id].x, SECRET[id].z, r]);
     if (this.things.get('cake')?.o) for (const k of [-0.9, 0, 0.9]) o.push([SECRET.cake.x + Math.sin(0.6) * k, SECRET.cake.z + Math.cos(0.6) * k, 0.75]);
     for (const l of this.locals) if (l.p && l.f.log === undefined) o.push([l.f.x, l.f.z, 0.26]);
+    for (const l of this.leaves) if (near(l.x, l.z)) o.push([l.x, l.z, 0.2]);
     return o;
   }
   /** Planks under your feet, out here. */
@@ -787,23 +792,30 @@ export class Beyond {
   }
   /** What there is to say to somebody who lives here. */
   chat(l: Local): Action[] {
-    const id = l.f.id, name = PERSON[id].name, H = this.home, now = PARCELS.find((q) => q.from === H.parcel);
-    if (!l.greeted) return [{ id: 'b:hail', label: `Say hello to ${name}` }];
-    const o: Action[] = [];
-    if (now?.to === id) o.push({ id: 'b:hand', label: `Hand over ${now.what}` });
-    o.push({ id: 'talk', label: 'Talk' });
-    if (id === 'walt' && H.dog === 1) return [{ id: 'b:return', label: 'Bring Biscuit back' }];
-    if (id === 'soraya') o.push({ id: 'b:tune', label: 'Hear the tune' });
-    const mine = parcelOf(id);
-    if (!H.parcel && mine && mine.to !== H.who && !H.sent.includes(id) && (H.bonds[id] ?? 0) >= 1) o.push({ id: 'b:carry', label: 'Can I carry something?' });
+    const id = l.f.id;
+    if (!l.greeted) return [{ id: 'b:hail', label: `Say hello to ${PERSON[id].name}` }];
+    if (id === 'arthur' && this.home.dog === 1) return [{ id: 'b:return', label: 'Bring Biscuit back' }];
+    return [{ id: 'talk', label: 'Talk' }];
+  }
+  /** What the nine left behind, close enough to pick up. */
+  private leafNear(max = 2.1): Leaf | null {
+    return this.leaves.find((l) => Math.hypot(l.x - this.w.pos.x, l.z - this.w.pos.z) < max) ?? null;
+  }
+  private leaf(l: Leaf): Action[] {
+    const H = this.home, known = H.pages.includes(l.id), now = PARCELS.find((q) => q.from === H.parcel), mine = parcelOf(l.id), o: Action[] = [];
+    if (now?.to === l.id) o.push({ id: 'b:hand', label: `Put down ${now.what}` });
+    o.push({ id: 'b:page', label: known ? 'Read it again' : 'Read what is written here' });
+    if (known && l.id === 'soraya') o.push({ id: 'b:tune', label: 'Follow the notes' });
+    if (known && !H.parcel && mine && !H.sent.includes(l.id)) o.push({ id: 'b:carry', label: `Take ${mine.what}` });
     return o;
   }
   offers(): Action[] {
     const w = this.w, p = w.pos, near = (x: number, z: number, r: number) => Math.hypot(x - p.x, z - p.z) < r;
     if (this.up) return [{ id: 'b:down', label: 'Climb down' }];
     if (this.wind) return [{ id: 'b:throw', label: 'Let go' }];
-    const o: Action[] = [], l = this.near();
+    const o: Action[] = [], l = this.near(), leaf = this.leafNear();
     if (l) o.push(...this.chat(l));
+    if (leaf) o.push(...this.leaf(leaf));
     const s = this.secretNear();
     if (s) o.push({ id: `b:s-${s.id}`, label: s.do });
     if (o.length) return o.slice(0, 3);
@@ -849,32 +861,44 @@ export class Beyond {
     this.w.moveTo(T.x + 4.9, T.z + 0.2, -Math.PI / 2);
   }
   act(id: string) {
-    const w = this.w, H = this.home, p = w.pos, me = w.company.me, l = this.near(3.6), A = w.audio;
+    const w = this.w, H = this.home, p = w.pos, me = w.company.me, l = this.near(3.6), leaf = this.leafNear(2.4), A = w.audio;
     if (id === 'hail' && l?.p) {
       l.greeted = true;
-      const first = !H.folk.includes(l.f.id), say = HAIL[l.f.id]![first ? 0 : 1], who = l.p;
+      const first = !H.folk.includes(l.f.id), say = HAIL[l.f.id][first ? 0 : 1];
       if (first) H.folk.push(l.f.id);
-      w.doings.greet(who, say);
+      w.doings.greet(l.p, say);
     } else if (id === 'tune') this.phrase();
-    else if (id === 'carry' && l?.p) {
-      const q = parcelOf(l.f.id)!;
-      w.doings.greet(l.p, q.ask, false);
-      this.later(2.5, () => {
-        H.parcel = q.from;
-        A.rustle();
-        w.ev.toast(`You are carrying ${q.what} for ${PERSON[q.to].name}. The needle shows the way.`);
+    else if (id === 'page' && leaf) {
+      const first = !H.pages.includes(leaf.id);
+      w.crouch = 2.4;
+      w.doings.hold([new THREE.Vector3(leaf.x, p.y + 0.62, leaf.z), new THREE.Vector3(leaf.x, p.y + 0.6, leaf.z)], new THREE.Vector3(leaf.x, p.y + 0.5, leaf.z), 2.4);
+      A.rustle();
+      if (first) {
+        H.pages.push(leaf.id);
+        this.gift(1);
+        A.found();
+        buzz('good');
         w.store();
-      });
-    } else if (id === 'hand' && l?.p) {
+      }
+      this.later(first ? 1.1 : 0.4, () => w.ev.page(PAST[leaf.id], first ? 'new' : 'again'));
+    } else if (id === 'carry' && leaf) {
+      const q = parcelOf(leaf.id)!;
+      w.crouch = 1.6;
+      A.rustle();
+      H.parcel = q.from;
+      w.ev.toast(`${q.label} The needle shows the way.`);
+      w.store();
+    } else if (id === 'hand' && leaf) {
       const q = PARCELS.find((x) => x.from === H.parcel)!;
       H.parcel = '';
       if (!H.sent.includes(q.from)) H.sent.push(q.from);
       this.gift(2);
-      w.doings.greet(l.p, q.thanks, false);
+      w.crouch = 2;
       A.found();
       buzz('good');
-      this.later(4.5, () => w.ev.toast(H.sent.length === PARCELS.length ? 'Every parcel delivered. Everyone out here knows your step now. Five sky lanterns are waiting at home.' : `${PERSON[q.from].name} will be glad. Two old seeds for the walk.`));
+      if (!H.pages.includes(q.to)) H.pages.push(q.to);
       if (H.sent.length === PARCELS.length) H.lanterns = Math.min(30, H.lanterns + 5);
+      this.later(1.3, () => w.ev.page(PAST[q.to], 'after'));
       w.store();
     } else if (id === 'return' && l?.p) {
       H.dog = 2;
@@ -883,7 +907,7 @@ export class Beyond {
       if (this.dog) this.dog.hold = 6;
       A.cue('bark');
       this.gift(3);
-      w.doings.greet(l.p, 'Biscuit! You daft old thing. He has eaten somebody’s sandwich, look at him. Thank you. Come and walk him whenever you like.', false);
+      w.doings.greet(l.p, 'Biscuit! There you are. I had written a notice, and then I could not think whom to show it to. Thank you. Do come and walk him whenever you like.', false);
       A.found();
       buzz('good');
       this.later(6, () => w.ev.toast('Biscuit is home. You can take him along on any walk.'));
@@ -892,7 +916,7 @@ export class Beyond {
       this.up = id === 'up';
       w.moveTo(this.up ? T.x - 0.3 : T.x + 4.9, this.up ? T.z : T.z + 0.2, this.up ? Math.PI / 2 : -Math.PI / 2);
       A.footstep('wood', false);
-      if (this.up) w.ev.toast(H.places.length < PLACES.length ? 'From here you can see every roof and every trail. There is more out there.' : 'You know every one of those lights by name.');
+      if (this.up) w.ev.toast(H.places.length < PLACES.length ? 'From here you can see every roof and every trail. There is more out there.' : 'Ingrid counted nine lights from here. Tonight one of them is yours.');
     } else if (id === 'stone') {
       const i = STONES.findIndex((q) => Math.hypot(q.x - p.x, q.z - p.z) < 2);
       if (i >= 0) this.touch(i);
@@ -952,8 +976,7 @@ export class Beyond {
   private phrase() {
     const w = this.w;
     this.played = [];
-    const s = this.near(4);
-    if (s?.p) w.doings.greet(s.p, 'Five notes. Watch which ones light up, then walk round and ask them the same.', false);
+    w.ev.toast('Five notes, drawn as five stones. Watch which ones light up, then walk round and ask them the same.');
     TUNE.forEach((i, k) => this.later(2.6 + k * 1.15, () => {
       this.glow[i] = 1;
       w.audio.sing(i);
@@ -970,7 +993,7 @@ export class Beyond {
     if (this.played.some((v, k) => v !== TUNE[k])) {
       const near = n > 1;
       this.played = i === TUNE[0] ? [i] : [];
-      if (near) w.ev.toast('A lovely note, but not the next one. Soraya can show you the tune again.');
+      if (near) w.ev.toast('A lovely note, but not the next one. The tune is in Soraya’s notebook.');
       return;
     }
     if (n < TUNE.length) return;
@@ -986,7 +1009,7 @@ export class Beyond {
       this.home.met.push('stones');
       this.gift(3);
     }
-    this.later(3, () => w.ev.toast(night ? 'All seven at once. Stand still. Something is coming out of the trees.' : 'All seven at once. Soraya has put down her pencil. They sing longer after dark, she says.'));
+    this.later(3, () => w.ev.toast(night ? 'All seven at once. Stand still. Something is coming out of the trees.' : 'All seven at once. Soraya’s notebook says that they sing for longest after dark.'));
     if (night) this.later(7, () => void this.white());
     w.store();
   }
@@ -1040,7 +1063,7 @@ export class Beyond {
       if (hop >= n) {
         w.audio.cue('plunk');
         const best = n > H.skim;
-        w.ev.toast(n < 1 ? 'Plop. The lake has kept that one.' : `${n === 1 ? 'One skip' : `${n} skips`}${best && H.skim ? ', your best yet' : ''}. ${n >= 11 ? 'Idris has stood up.' : n >= 7 ? 'Idris nods, slowly.' : n >= 4 ? 'The ducks have noticed.' : 'Lower, and later.'}`);
+        w.ev.toast(n < 1 ? 'Plop. The lake has kept that one.' : `${n === 1 ? 'One skip' : `${n} skips`}${best && H.skim ? ', your best yet' : ''}. ${n >= 11 ? 'Idris wrote down his best, and it was nine.' : n >= 7 ? 'That would have made Idris nod, slowly.' : n >= 4 ? 'The ducks have noticed.' : 'Lower, and later.'}`);
         if (best) {
           H.skim = n;
           if (n >= 7) buzz('good');
@@ -1168,7 +1191,13 @@ export class Beyond {
       A.cue('tick', 2);
       this.later(0.3, () => A.cue('tick', 2));
       this.later(2.2, () => A.cue('chime', 0.25));
-      say = 'A long pause. Then, very faintly, someone puts a kettle on.';
+      if (doorOpens(H)) {
+        this.later(2.4, () => w.ev.page(null, 'door'));
+        say = 'It opens. It was never locked. It was only waiting until you knew whose it was.';
+      } else {
+        const n = pagesRead(H);
+        say = n ? `Nine names are cut above the door, very small. You know ${n === 1 ? 'one' : ['', '', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'][n]} of them now.` : 'Nine names are cut above the door, very small. You do not know any of them yet.';
+      }
     } else if (id === 'horse') {
       face(p.y + 1.7, 5);
       say = 'The wood is worn smooth just here. You are not the first.';
@@ -1215,10 +1244,10 @@ export class Beyond {
     const H = this.home, q = PARCELS.find((x) => x.from === H.parcel);
     if (this.goal) return this.goal === 'home' ? { x: 0, z: 4, n: 'Home' } : { ...PLACE[this.goal], n: PLACE[this.goal].name };
     if (q) {
-      const f = FOLK.find((x) => x.id === q.to)!;
-      return { x: f.x, z: f.z, n: PERSON[q.to].name };
+      const f = LEFT.find((x) => x.id === q.to)!;
+      return { x: f.x, z: f.z, n: `Where ${PERSON[q.to].name} lived` };
     }
-    return H.dog === 1 ? { x: G.x - 4.6, z: G.z - 1.2, n: 'Walt' } : null;
+    return H.dog === 1 ? { x: G.x - 4.6, z: G.z - 1.2, n: 'Arthur' } : null;
   }
 
   // ------------------------------------------------------------------ every frame
@@ -1353,7 +1382,7 @@ export class Beyond {
   }
   /** Fetch what is near, and let go of what is far. */
   private stream() {
-    const w = this.w, p = w.pos, H = this.home, now = PARCELS.find((q) => q.from === H.parcel);
+    const w = this.w, p = w.pos, H = this.home;
     for (const s of this.sites) {
       const d = Math.hypot(s.place.x - p.x, s.place.z - p.z);
       if (s.state === 'none' && d < 105) void this.raise(s);
@@ -1378,7 +1407,7 @@ export class Beyond {
     for (const l of this.locals) {
       const d = Math.hypot(l.f.x - p.x, l.f.z - p.z);
       l.wait -= 0.4;
-      if (!l.p && !l.coming && l.wait <= 0 && d < 58 && H.who !== l.f.id && w.company.wanderer?.p.def.id !== l.f.id) {
+      if (!l.p && !l.coming && l.wait <= 0 && d < 58 && !w.company.about(l.f.id)) {
         l.coming = true;
         w.company.call(l.f.id).then((q) => {
           l.p = q;
@@ -1388,7 +1417,7 @@ export class Beyond {
           w.company.group.add(q.root);
           w.restock();
         }).catch(() => (l.wait = 12)).finally(() => (l.coming = false));
-      } else if (l.p && (d > 80 || H.who === l.f.id)) {
+      } else if (l.p && d > 80) {
         this.hold(l.p.root);
         w.company.group.remove(l.p.root);
         l.p = null;
@@ -1397,23 +1426,7 @@ export class Beyond {
       }
     }
     if (this.stale > 0 && --this.stale === 0) this.sweep();
-    // Being the very person it was meant for.
-    if (w.active && !w.choosing && now && now.to === H.who) {
-      H.parcel = '';
-      if (!H.sent.includes(now.from)) H.sent.push(now.from);
-      this.gift(2);
-      w.audio.found();
-      w.ev.toast(`Come to think of it, ${now.what} ${/^two/.test(now.what) ? 'were' : 'was'} for you. You put two old seeds in your pocket.`);
-      w.store();
-    }
-    if (w.active && !w.choosing && H.dog === 1 && H.who === 'walt' && Math.hypot(G.x - p.x, G.z - p.z) < 14) {
-      H.dog = 2;
-      this.withDog = false;
-      this.kennel();
-      w.audio.cue('bark');
-      w.ev.toast('Biscuit runs three times round the yard and falls asleep in the doorway. He is home, and so are you.');
-      w.store();
-    }
+    this.pages();
     const at = placeAt(p.x, p.z);
     if (at && this.goal === at.id && H.places.includes(at.id)) this.goal = null;
     if (at !== this.here) {
@@ -1453,6 +1466,49 @@ export class Beyond {
     for (const t of this.held) if (!now.has(t)) t.dispose();
     this.held = now;
   }
+  /** Stumps with a notebook on them, and beside each whatever was never delivered. */
+  private pages() {
+    const w = this.w, p = w.pos, H = this.home;
+    for (const f of LEFT) {
+      const d = Math.hypot(f.x - p.x, f.z - p.z);
+      let l = this.leaves.find((q) => q.id === f.id);
+      if (!l) {
+        if (d > 60) continue;
+        const o = new THREE.Group(), parts: Parts = {}, k = f.x * 3.1;
+        log(parts, [0, -0.25, 0], [0.015, 0.45, 0.01], 0.19);
+        const stump = w.builds.assemble(parts), book = new THREE.Group();
+        const skin = natural(new THREE.MeshLambertMaterial({ color: [0x4b2f1e, 0x2f3b33, 0x3a3044, 0x553a22][Math.floor(Math.abs(k)) % 4] }), { key: 'skin', color: 'diffuseColor.rgb *= .75 + .45 * nNoise(vWP.xz * 55.) ;' }), paper = natural(new THREE.MeshLambertMaterial({ color: 0xd9ccaa }), { key: 'mug' });
+        const cover = new THREE.BoxGeometry(0.168, 0.005, 0.225), leaves = new THREE.BoxGeometry(0.156, 0.02, 0.212), strap = new THREE.BoxGeometry(0.012, 0.034, 0.23);
+        book.add(new THREE.Mesh(cover, skin), new THREE.Mesh(leaves, paper).translateY(0.0125), new THREE.Mesh(cover, skin).translateY(0.0255), new THREE.Mesh(strap, natural(new THREE.MeshLambertMaterial({ color: 0x8a6a3c }), { key: 'mug' })).translateY(0.0128).translateX(0.05));
+        book.position.y = 0.456;
+        book.rotation.y = k;
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.halo, color: 0xffd98a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+        halo.position.y = 0.62;
+        halo.layers.set(1);
+        o.add(stump, book, halo);
+        o.traverse((m) => (m as THREE.Mesh).isMesh && (m.castShadow = m.receiveShadow = true));
+        o.position.set(f.x, heightAt(f.x, f.z), f.z);
+        this.group.add(o);
+        l = { ...f, o, book, halo, parcel: null };
+        this.leaves.push(l);
+        const q = parcelOf(f.id)!, mine = l;
+        void w.builds.scan(q.prop).then(() => {
+          const g = w.builds.prop(q.prop), a = k + 1.9, x = Math.cos(a) * 0.46, z = Math.sin(a) * 0.46;
+          g.scale.multiplyScalar(q.scale);
+          g.position.set(x, heightAt(f.x + x, f.z + z) - o.position.y, z);
+          g.rotation.y = a;
+          o.add(g);
+          mine.parcel = g;
+        }).catch(() => {});
+        w.restock();
+      }
+      l.o.visible = d < 80 && !w.visiting;
+      if (l.parcel) l.parcel.visible = !H.sent.includes(l.id) && H.parcel !== l.id;
+      const left = !H.pages.includes(l.id);
+      l.halo.visible = left;
+      l.halo.scale.setScalar(0.75 + 0.12 * Math.sin(w.clock * 1.7));
+    }
+  }
   private live(l: Local, dt: number) {
     const w = this.w, q = l.p!, f = l.f, d = Math.hypot(f.x - w.pos.x, f.z - w.pos.z);
     if (f.pose === 'stand') {
@@ -1460,11 +1516,7 @@ export class Beyond {
       q.heading += Math.atan2(Math.sin(want - q.heading), Math.cos(want - q.heading)) * Math.min(1, dt * 1.8);
       if (d > 5 && Math.random() < dt * 0.04) q.act('look');
     } else q.heading = f.face;
-    if (f.id === 'jonah') {
-      if (q.doing === 'mug' && !w.seat) q.busyWith(null);
-      const plays = !q.speaking && !w.doings.talk && !q.doing;
-      if (plays !== q.playing) q.hold('uke', plays ? w.company.instrument() : null);
-    }
+    if (q.doing === 'mug' && !w.seat) q.busyWith(null);
     q.gaze = d < 6 && (d < 3.4 || Math.sin(w.clock * 0.4 + f.x) > -0.2) ? w.company.myHead(w.pos) : f.log !== undefined ? this.eye.set(C.x, yard('camp') + 0.7, C.z) : null;
     q.smile = d < 5 ? 0.95 : 0.55;
     q.root.position.set(f.x, f.lift ?? heightAt(f.x, f.z), f.z);

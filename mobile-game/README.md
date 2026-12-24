@@ -5,7 +5,7 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 
 ## How it plays
 
-0. **Choose who you are.** Twelve people to walk as, each with a name, and nine more once you have befriended them. You see them from behind as you walk, or switch to
+0. **Choose who you are.** Nine people to walk as, each with a name, and nine more once you have found the page they left behind. You see them from behind as you walk, or switch to
    their eyes in Settings. Change any time from the menu.
 0. **The first evening.** You arrive at dusk with a fire between the trees and someone beside it. You sit, talk a little,
    plant one thing, sit again and say goodnight (`src/evening.ts`). Everything else in the game stays out of sight until then.
@@ -77,16 +77,29 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 18. **Walk out of your forest.** Trails lead to eight places beyond it: Silver Falls, the Watchtower, Linden Farm, the
     Singing Stones, Lantern Camp, Warm Springs, Long Lake and Grandmother Tree (`src/places.ts` lists them, `src/beyond.ts`
     builds them). Each has something to do: climb, swing, skim a stone, feed the hens, lie in the hay, play the stones.
-19. **Meet the neighbours.** Nine people live out there. Talk four times and you are friends, and can then walk as them. They
-    give you parcels to carry to each other, and one of them has lost a dog.
+19. **Find out who lived here before you.** Nine people did, and each left a notebook on an old stump (`src/before.ts`). The
+    keepsakes and wonders you find belonged to them. Things they never delivered can be carried to where they were meant to
+    go, and what became of each person comes to light. Know all nine, and the smallest door in the forest opens.
 20. **Come across hidden wonders.** Fifteen of them, with a hint each and nothing to point them out.
 21. **Read the map** (menu, or the Map button when you are out). It is inked in as you go (`src/map.ts`). A place you have
     found can be walked to in one step; for any other, the needle shows the way.
 
+### A forest that remembers, and who is in it
+
+- **Sorrow flowers** (`src/memory.ts`). An olive comes into blossom 12 weeks after it was planted, and every year after. What
+  you told it stays folded away until then, or until you ask. It asks if you are ready, once, and takes no for an answer.
+- **Feelings change a place.** What grows within 24 metres sets the light, mist, wind, birds and instruments. Any two
+  feelings side by side make one of 15 named places.
+- **Three people, not a crowd** (`src/lives.ts`). Elin, Arthur and Noor each tell a story in ten parts over 30 days, one part a
+  day at most, waiting as long as you like. They notice what kind of tree you planted, never what you wrote.
+- **Kind strangers** (`src/kind.ts`). Leave a lantern, a bench or one of 16 set lines in someone's open forest. It is there when
+  they wake up. Nothing can be typed, and no name goes with it. On the hosted page this uses the page's own database; the store app has no
+  server, so there a gift travels as a short code. `store/ARTIST.md` is the brief for the three faces.
+
 Nobody runs: a walk is about 1 metre a second, creeping half that.
 
 From the menu: **Watch it grow** plays your forest from its first tree as a short film you can share where the device can
-record it. By a fire, **Breathe** guides a slow minute. **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
+record it. By a fire, **Breathe** guides a slow minute. **Walk your story** leads you from your first tree to today, month by month, with the season each was planted in. **Photo** lets you pick the hour,
 zoom and take a picture. **Your year** shows what you have felt month by month, and still counts trees you let go.
 
 Settings has text size, reduced movement, left or right stick, look speed, vibration, a battery saver, and backups to a file.

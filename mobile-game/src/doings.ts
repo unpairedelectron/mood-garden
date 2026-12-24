@@ -9,7 +9,9 @@ import type { Person } from './people';
 import { buzz } from './native';
 import { DRINK, STANDS, THIRST, grow } from './growing';
 import type { TreeSave } from './state';
-import { AFTER, ERRANDS, HELLO, MURMURS, THANKS, talkFor, type ErrandKind, type Exchange } from './talk';
+import { LIVES, isLife, next as nextOf, remembers, told } from './lives';
+import { folded, turned } from './memory';
+import { AFTER, ERRANDS, HELLO, MURMURS, TALKS, THANKS, type ErrandKind, type Exchange } from './talk';
 import { heightAt, shore } from './terrain';
 import { treeHeight } from './forest';
 import type { Action, World } from './world';
@@ -177,6 +179,7 @@ export class Doings {
   /** The tree or flowers in front of you. */
   withPlants(): Action[] {
     const o: Action[] = [], t = this.tree();
+    if (t && folded(t) && turned(t)) o.push({ id: 'unfold', label: 'Read what you told it' });
     if (t && t.growth < 1 && Date.now() - (t.drank ?? 0) > THIRST * 1000) o.push({ id: 'water', label: 'Water it' });
     else if (t && t.growth >= STANDS) o.push({ id: 'touch', label: 'Rest your hand on it' });
     if (this.w.forest.flowerNear(this.w.save.trees, this.w.pos.x, this.w.pos.z, 1.5)) o.push({ id: 'smell', label: 'Smell the flowers' });
@@ -306,6 +309,11 @@ export class Doings {
       case 'help': this.ask(); return true;
       case 'gather': this.gather(); return true;
       case 'give': this.give(); return true;
+      case 'unfold': {
+        const t = this.tree();
+        if (t) w.ev.unfold(t);
+        return true;
+      }
       case 'water': this.water(); return true;
       case 'touch': this.touch(); return true;
       case 'smell': this.smell(); return true;
@@ -339,21 +347,29 @@ export class Doings {
   // --------------------------------------------------------------- talking
   private begin() {
     const w = this.w, me = this.me, v = w.company.wanderer, seated = w.company.seated();
-    const p = w.seat?.fire ? seated.sort((a, b) => (w.home.bonds[a.def.id] ?? 0) - (w.home.bonds[b.def.id] ?? 0))[0] : (w.beyond.near(3.6)?.p ?? v?.p);
-    if (!p || !me) return;
-    if (v && p === v.p) v.stay = 40;
+    const due = (q: Person) => (isLife(q.def.id) && nextOf(w.home, q.def.id) ? 0 : 1) + (isLife(q.def.id) ? w.home.lives[q.def.id].small * 0.1 : 0);
+    const p = w.seat?.fire ? seated.sort((a, b) => due(a) - due(b))[0] : (w.beyond.near(3.6)?.p ?? v?.p), id = p?.def.id;
+    if (!p || !me || !isLife(id)) return;
+    if (v && p === v.p) v.stay = 90;
     this.face(p.root.position.x, p.root.position.z);
-    const ex = talkFor(p.def.id, w.home.bonds[p.def.id] ?? 0, w.home.dog);
-    if (p.def.far && !w.home.folk.includes(p.def.id)) w.home.folk.push(p.def.id);
-    this.talk = { p, ex, ready: false };
-    this.say(p, ex ? ex.say : pick(AFTER));
-    me.gesture('listen', 5);
     w.ev.deed('talk');
-    this.later(ex ? 1.8 : 4, () => {
-      if (ex) this.talk!.ready = true;
+    const H = w.home, tale = nextOf(H, id), small = TALKS[id][H.lives[id].small] ?? null, line = remembers(H, id, w.gone) || (tale || small ? '' : pick(AFTER));
+    w.gone = 0;
+    const go = () => {
+      if (tale) this.converse(p, tale.talk[0], () => this.converse(p, tale.talk[1], () => {
+        told(H, id);
+        w.audio.found();
+        w.ev.toast(`${p.def.name} told you: “${tale.name}”. ${H.lives[id].n === LIVES[id].tells.length ? 'You know the whole of it now.' : 'There will be more, another day.'}`);
+      }));
+      else if (small) this.converse(p, small, () => H.lives[id].small++);
       else this.talk = null;
       w.actionIn = 0;
-    });
+    };
+    if (!line) return go();
+    this.talk = { p, ex: null, ready: false };
+    this.say(p, line);
+    me.gesture('listen', 5);
+    this.later(secs(line) + 0.4, go);
   }
   /** A particular conversation with someone, and what follows it. */
   converse(p: Person, ex: Exchange, then: () => void) {
@@ -384,7 +400,7 @@ export class Doings {
         if (n === 4) {
           w.home.seeds = Math.min(20, w.home.seeds + 2);
           w.audio.found();
-          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. ${t.p.def.far ? 'They will visit your forest, and you can walk as them too' : 'Your next trees will come up as saplings'}.`);
+          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. Your next trees will come up as saplings.`);
         }
         w.store();
         w.actionIn = 0;

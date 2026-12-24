@@ -1,8 +1,8 @@
 // The first evening, and every time you come back. One person, one fire, one
 // thing planted; and the next day, what became of it.
 
-import type { PersonId } from './cast';
 import { grow, since } from './growing';
+import { bloom, folded } from './memory';
 import { MOOD_BY_ID, type MoodId } from './moods';
 import type { Person } from './people';
 import type { TreeSave } from './state';
@@ -51,6 +51,13 @@ export function change(before: number, after: number): string {
   const m = Math.round((after - before) * 10) / 10;
   return `It has grown ${m >= 1.95 ? `${Math.round(m)} metres` : m >= 0.95 ? 'a metre' : 'a little'} while you were away.`;
 }
+const WEEK = 7 * 864e5;
+/** A sorrow that has come into flower and has not told you yet, or asked a week ago and was told: not yet. */
+export const flowering = (trees: TreeSave[], now = Date.now()) => {
+  const l = trees.filter((t) => bloom(t, now) > 0 && (!t.asked || (folded(t) && now - t.asked > WEEK)));
+  // One that is keeping words for you goes first.
+  return l.find(folded) ?? l[0] ?? null;
+};
 /** Which tree meets you: something you said an even while ago, or else whatever has changed the most. */
 export function meets(trees: TreeSave[], was: Map<number, number>, now = Date.now()): TreeSave | null {
   const day = (t: TreeSave) => Math.round((new Date(now).setHours(12, 0, 0, 0) - new Date(t.planted).setHours(12, 0, 0, 0)) / 864e5);
@@ -61,7 +68,7 @@ export function meets(trees: TreeSave[], was: Map<number, number>, now = Date.no
   return old.reduce<TreeSave | null>((a, t) => (!a || grew(t) > grew(a) ? t : a), null);
 }
 
-export interface Card { kind: 'again' | 'night'; mood: MoodId; head: string; words: string; text: string }
+export interface Card { kind: 'again' | 'night'; mood: MoodId; head: string; words: string; text: string; /** An olive in flower, with something folded away in it. */ ask?: TreeSave }
 
 export class Evening {
   keeper: Person | null = null;
@@ -98,9 +105,6 @@ export class Evening {
   /** Showing you round your own forest again. */
   get showing() {
     return !!this.rise;
-  }
-  private get who(): PersonId {
-    return this.w.home.who === 'elin' ? 'arthur' : 'elin';
   }
   private get fire() {
     return this.w.home.builds.find((b) => b.kind === 'fire') ?? null;
@@ -145,7 +149,7 @@ export class Evening {
     const f = this.w.builds.list.find((l) => l.save === this.fire || l.save.id === this.fire?.id);
     if (!f || this.keeper) return;
     try {
-      this.keeper = await this.w.company.host(this.who, f, 0);
+      this.keeper = await this.w.company.host('elin', f, 0);
     } catch {
       // No connection for her: the evening goes on, and the forest opens up.
       this.finish();
@@ -191,7 +195,7 @@ export class Evening {
     if (!t) return;
     const tomorrow = treeHeight({ ...t, growth: grow(t.growth, 20 * 3600) });
     this.w.dim = 0.62;
-    this.onCard({ kind: 'night', mood: t.mood, head: 'Goodnight', words: t.mood === 'sorrow' ? '' : t.note, text: `Your ${MOOD_BY_ID[t.mood].tree.toLowerCase()} is in the ground. By this time tomorrow it will be ${tomorrow > 1.7 ? 'taller than you' : 'up to your shoulder'}.` });
+    this.onCard({ kind: 'night', mood: t.mood, head: 'Goodnight', words: t.mood === 'sorrow' ? '' : t.note, text: `Your ${MOOD_BY_ID[t.mood].tree.toLowerCase()} is in the ground. By this time tomorrow it will be ${tomorrow > 1.7 ? 'taller than you' : 'up to your shoulder'}.${t.mood === 'sorrow' ? ` In about three months it will flower${t.note ? ', and it will keep what you told it until then' : ''}.` : ''}` });
   }
   /** The evening is yours now. */
   private finish() {
@@ -213,7 +217,7 @@ export class Evening {
   back(was: Map<number, number>, hours: number): boolean {
     const w = this.w, s = w.home;
     if (this.on || hours < 4 || s.homed === dayKey()) return false;
-    const t = meets(s.trees, was);
+    const olive = flowering(s.trees), t = olive ?? meets(s.trees, was);
     if (!t) return false;
     this.away = was;
     s.homed = dayKey();
@@ -231,7 +235,11 @@ export class Evening {
     if (t.growth - from > 0.004) t.growth = from;
     w.refresh();
     const def = MOOD_BY_ID[t.mood];
-    this.onCard({ kind: 'again', mood: t.mood, head: `${since(t.planted).replace(/^./, (c) => c.toUpperCase())}, for ${def.name.toLowerCase()}`, words: t.mood === 'sorrow' ? '' : t.note, text: change(a, tall) });
+    if (olive) {
+      const first = !olive.asked;
+      olive.asked = Date.now();
+      this.onCard({ kind: 'again', mood: 'sorrow', head: first ? 'Your olive is in flower' : 'Still in flower', words: '', text: `You planted it ${since(t.planted)}, when something hurt.${folded(t) ? ' You told it something then. It has kept it for you. Are you ready to hear it?' : ' Look what it has made of it.'}`, ...(folded(t) ? { ask: t } : {}) });
+    } else this.onCard({ kind: 'again', mood: t.mood, head: `${since(t.planted).replace(/^./, (c) => c.toUpperCase())}, for ${def.name.toLowerCase()}`, words: t.mood === 'sorrow' ? '' : t.note, text: change(a, tall) });
     if (s.eve === EVE.over && this.fire) void this.seat();
     return true;
   }

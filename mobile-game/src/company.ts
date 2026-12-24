@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 import type { Live } from './builds';
-import { PEOPLE, type PersonId } from './cast';
+import type { PersonId } from './cast';
+import type { LifeId } from './lives';
 import type { Friend } from './friends';
 import { BARE, readWear, type Wear } from './wearing';
 import type { Wardrobe } from './wear';
@@ -38,7 +39,6 @@ export class Company {
   private coming = false;
   private wait = 7;
   private asked = 0;
-  private me_: PersonId | '' = '';
 
   async become(id: PersonId, wear: Wear): Promise<void> {
     const ask = ++this.asked, p = await this.people.make(id);
@@ -52,7 +52,6 @@ export class Company {
       p.onStep = was.onStep;
     }
     this.me = p;
-    this.me_ = id;
     this.group.add(p.root);
   }
   /** Someone who visits, in what they like to wear. */
@@ -68,10 +67,15 @@ export class Company {
   seated(): Person[] {
     return [...this.guests.filter((g) => g.stage === 'sit').map((g) => g.p), ...this.extra()];
   }
-  /** People who live out beyond: at the fire you sit by, the logs they have, and who has become a friend. */
+  /** People who live out beyond: at the fire you sit by, the logs they have, and who has something to tell. */
   extra: () => Person[] = () => [];
   held: (fire: Live) => number[] = () => [];
-  may: (id: PersonId) => boolean = () => true;
+  /** Whoever has the next part of their story to tell. */
+  wants: (id: LifeId) => boolean = () => false;
+  /** Out walking here, or sitting at a fire. */
+  about(id: PersonId) {
+    return this.wanderer?.p.def.id === id || this.guests.some((g) => g.p.def.id === id);
+  }
   /** One of them does as you do. */
   copy(task: 'warm') {
     const p = this.seated().find((q) => !q.doing && !q.playing);
@@ -83,8 +87,8 @@ export class Company {
     if (!w) {
       if (!welcome || a.night > 0.45 || this.calling || this.guests.length || (this.strollIn -= dt) > 0) return;
       this.calling = true;
-      const who = pickOne(PEOPLE.filter((q) => q.id !== this.me_ && this.may(q.id)));
-      this.call(who.id).then((p) => {
+      const day: LifeId[] = this.wants('elin') && Math.random() < 0.5 ? ['elin'] : ['noor', 'arthur'], due = day.filter((q) => this.wants(q));
+      this.call(pickOne(due.length ? due : day)).then((p) => {
         const base = Math.atan2(a.cam.x - a.me.x, a.cam.z - a.me.z);
         for (let i = 0; i < 16; i++) {
           const k = base + (i % 2 ? 1 : -1) * i * 0.2, x = a.me.x + Math.sin(k) * 19, z = a.me.z + Math.cos(k) * 19;
@@ -177,10 +181,11 @@ export class Company {
   }
   private async invite(fire: Live, a: Around, mine: number | null) {
     this.coming = true;
-    const others = PEOPLE.filter((p) => p.id !== this.me_ && this.may(p.id)).sort(() => Math.random() - 0.5).slice(0, 2);
+    // Elin keeps the fire. The other one is whoever has something to tell, or whoever is passing.
+    const rest: LifeId[] = ['arthur', 'noor'], due = rest.filter((q) => this.wants(q)), others: LifeId[] = ['elin', pickOne(due.length ? due : rest)];
     const logs = LOGS.map((_, i) => i).filter((i) => i !== mine).slice(0, 2);
     try {
-      const pair = await Promise.all(others.map((o) => this.call(o.id)));
+      const pair = await Promise.all(others.map((o) => this.call(o)));
       // They come out of the trees on the side you are not looking at.
       const base = Math.atan2(a.me.x - a.cam.x, a.me.z - a.cam.z) + Math.PI;
       let spot: [number, number] | null = null;

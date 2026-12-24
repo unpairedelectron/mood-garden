@@ -1,20 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { PEOPLE, FRIENDS, mayBe } from '../../src/cast';
-import { EDGE, PARCELS, PLACES, SECRETS, TRAILS, gnomeAt, isPlace, isSecret } from '../../src/places';
+import { BEFORE, doorOpens } from '../../src/before';
+import { LEFT } from '../../src/beyond';
+import { PEOPLE, PERSON, YOURS, mayBe } from '../../src/cast';
+import { LIVING } from '../../src/lives';
+import { EDGE, PARCELS, PLACE, PLACES, SECRETS, TRAILS, gnomeAt, isPlace, isSecret } from '../../src/places';
 import { freshSave, tidy } from '../../src/state';
-import { HAIL, TALKS } from '../../src/talk';
 import { heightAt, shore } from '../../src/terrain';
 
 describe('the land beyond', () => {
-  it('has a home for everyone who lives there', () => {
+  it('was home to nine people, and each has a page, a reason and something undelivered', () => {
     const far = PEOPLE.filter((p) => p.far);
-    expect(far).toHaveLength(9);
-    for (const p of far) {
-      expect(PLACES.map((q) => q.name), p.id).toContain(p.far);
-      expect(HAIL[p.id]?.length, p.id).toBe(2);
-      expect(PARCELS.some((q) => q.from === p.id), p.id).toBe(true);
+    expect(BEFORE.map((p) => p.id).sort()).toEqual(far.map((p) => p.id).sort());
+    expect(new Set(BEFORE.map((p) => p.left)).size).toBe(9); // every keepsake was somebody's
+    for (const p of BEFORE) {
+      expect(PLACE[p.place].name, p.id).toBe(PERSON[p.id].far);
+      expect(PARCELS.filter((q) => q.from === p.id).length, p.id).toBe(1);
+      expect(PARCELS.filter((q) => q.to === p.id).length, p.id).toBe(1);
+      expect(LEFT.some((q) => q.id === p.id && shore(q.x, q.z) > 0.2 && Math.hypot(q.x - PLACE[p.place].x, q.z - PLACE[p.place].z) < PLACE[p.place].r + 8), p.id).toBe(true);
     }
-    expect(Object.keys(TALKS).length).toBeGreaterThan(0);
   });
   it('is inside the edge and joined up by trails', () => {
     for (const p of PLACES) {
@@ -38,10 +41,17 @@ describe('the land beyond', () => {
   it('carries each parcel to somebody else', () => {
     for (const q of PARCELS) expect(q.from).not.toBe(q.to);
   });
-  it('lets you be a neighbour once you are friends', () => {
-    expect(mayBe('mira', {})).toBe(true);
-    expect(mayBe('walt', { walt: FRIENDS - 1 })).toBe(false);
-    expect(mayBe('walt', { walt: FRIENDS })).toBe(true);
+  it('lets you walk as somebody once their page is found, and never as the three', () => {
+    expect(mayBe('mira', [])).toBe(true);
+    expect(mayBe('walt', ['mei'])).toBe(false);
+    expect(mayBe('walt', ['walt'])).toBe(true);
+    for (const id of LIVING) expect(mayBe(id, [id])).toBe(false);
+    expect(YOURS).toHaveLength(18);
+  });
+  it('opens the small door only for somebody who knows all nine', () => {
+    const all = BEFORE.map((p) => p.id);
+    expect(doorOpens({ pages: all.slice(1) })).toBe(false);
+    expect(doorOpens({ pages: all })).toBe(true);
   });
   it('keeps what you found, and drops what does not exist', () => {
     const s = tidy({ ...freshSave(), places: ['falls', 'atlantis', 'falls', 3], secrets: ['tv', 'x', null], folk: 'walt', parcel: 'nobody', dog: 99, skim: -4 })!;

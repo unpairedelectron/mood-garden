@@ -3,6 +3,7 @@
 // synthesised calls, rain and footsteps by surface.
 
 import type { MoodId } from './moods';
+import { birdFor, type Feel } from './memory';
 import { Jukebox, type Player, type Tune } from './tunes';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/sound/`;
@@ -304,10 +305,22 @@ export class AudioEngine {
     (Object.keys(this.layerTarget) as Layer[]).forEach((k) => {
       if (k === 'pad') return;
       this.layerTarget[k] = ids.includes(k) ? 1 : 0;
-      if (this.ctx) this.layers[k].gain.setTargetAtTime(this.layerTarget[k], this.ctx.currentTime, instant ? 0.3 : 2.5);
+      if (this.ctx) this.layers[k].gain.setTargetAtTime(this.layerTarget[k] * this.lean[k], this.ctx.currentTime, instant ? 0.3 : 2.5);
     });
     this.intensity = ids.length / 6;
   }
+  private lean: Record<MoodId, number> = { joy: 1, calm: 1, love: 1, hope: 1, courage: 1, sorrow: 1 };
+  /** The music leans toward what grows round you: those instruments come forward, the others step back. */
+  setPlace(f: Feel) {
+    this.felt = f;
+    for (const k of Object.keys(this.lean) as MoodId[]) {
+      const to = 1 + f.much * (Math.min(1, f.mix[k] * 2.6) * 1.25 - 0.8);
+      if (Math.abs(to - this.lean[k]) < 0.04) continue;
+      this.lean[k] = to;
+      if (this.ctx) this.layers[k].gain.setTargetAtTime(this.layerTarget[k] * to, this.ctx.currentTime, 2.2);
+    }
+  }
+  private felt: Feel | null = null;
 
   suspend(on: boolean) {
     if (!this.ctx) return;
@@ -496,7 +509,7 @@ export class AudioEngine {
     if (this.chirpIn <= 0) {
       const chorus = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5); // dawn chorus
       this.chirpIn = ((0.8 + Math.random() * 6) / (0.35 + w.birds + chorus)) * (R.birds ? 2.6 : 1);
-      if (w.day > 0.4 && w.rain < 0.35) this.song(t, Math.floor(Math.random() * 5), w.hour);
+      if (w.day > 0.4 && w.rain < 0.35) this.song(t, this.felt ? birdFor(this.felt, Math.random(), Math.random()) : Math.floor(Math.random() * 5), w.hour);
     }
     this.cricketIn -= dt;
     if (this.cricketIn <= 0) {
@@ -578,6 +591,15 @@ export class AudioEngine {
         at += d + 0.06;
       }
       for (let i = 0; i < 4; i++) n(5200 + Math.random() * 1500, at + i * 0.04, 0.02, 4600, v * 0.4);
+    } else if (kind === 5) {
+      // Nightingale, where somebody has been sad: slow rising pipes, then all at once.
+      const f = 2100 + Math.random() * 500;
+      for (let i = 0; i < 5; i++) n(f * (1 + i * 0.035), i * 0.3, 0.2, f * (1.02 + i * 0.035), v * (0.5 + i * 0.2));
+      for (let i = 0; i < 9; i++) n(i % 2 ? 3900 : 2700, 1.65 + i * 0.075, 0.045, i % 2 ? 3300 : 3000, v * 1.3);
+      n(2300, 2.5, 0.22, 1700, v * 1.2);
+    } else if (kind === 6) {
+      // Woodpecker: a roll on a hollow trunk, quick and then dying away.
+      for (let i = 0; i < 15; i++) this.tone(out, 'triangle', 260 + Math.random() * 30, t + i * (0.052 - i * 0.0006), 0.012, 0.075 * far * (1 - i / 19), 0.002, 0.05, { lp: 1500, glide: 170 });
     } else {
       // Cuckoo, now and then.
       if (Math.random() < 0.5) return;

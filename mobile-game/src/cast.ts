@@ -2,7 +2,7 @@
 
 export type PersonId = 'mira' | 'elin' | 'noor' | 'freya' | 'lani' | 'amara' | 'kian' | 'rowan' | 'tobi' | 'luca' | 'arthur' | 'ren'
   | 'ingrid' | 'soraya' | 'mei' | 'talia' | 'maud' | 'walt' | 'idris' | 'jonah' | 'anton';
-export interface PersonDef { id: PersonId; name: string; about: string; build: 'f' | 'm'; /** Lives out beyond the forest; you can walk as them once you are friends. */ far?: string }
+export interface PersonDef { id: PersonId; name: string; about: string; build: 'f' | 'm'; /** Lived out beyond the forest, before you; you can walk as them once you have found their page. */ far?: string }
 export const PEOPLE: PersonDef[] = [
   { id: 'mira', name: 'Mira', about: 'Knows every path by its smell after rain', build: 'f' },
   { id: 'kian', name: 'Kian', about: 'Talks to seedlings, and swears they listen', build: 'm' },
@@ -28,7 +28,8 @@ export const PEOPLE: PersonDef[] = [
 ];
 /** Talks it takes to become friends. */
 export const FRIENDS = 4;
-/** Whom you may walk as: the twelve who live near, and everyone further out who has become a friend. */
-export const mayBe = (id: PersonId, bonds: Record<string, number>) => !PERSON[id].far || (bonds[id] ?? 0) >= FRIENDS;
+/** Whom you may walk as: the nine who live near, and everyone from before whose page you have found. The three who come by are themselves. */
+export const mayBe = (id: PersonId, pages: readonly string[]) => id !== 'elin' && id !== 'arthur' && id !== 'noor' && (!PERSON[id].far || pages.includes(id));
+export const YOURS = PEOPLE.filter((p) => p.id !== 'elin' && p.id !== 'arthur' && p.id !== 'noor');
 export const PERSON = Object.fromEntries(PEOPLE.map((p) => [p.id, p])) as Record<PersonId, PersonDef>;
 export const isPerson = (v: unknown): v is PersonId => typeof v === 'string' && Object.hasOwn(PERSON, v);

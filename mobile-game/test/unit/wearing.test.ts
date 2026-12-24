@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { PEOPLE } from '../../src/cast';
 import { BARE, DYES, FACES, HEADS, NECKS, readWear, suits, tidyWear, wearCode } from '../../src/wearing';
-import { TALKS, talkFor } from '../../src/talk';
+import { LIVING } from '../../src/lives';
+import { TALKS } from '../../src/talk';
 
 describe('clothes', () => {
   it('survives the trip to a friend and back', () => {
@@ -22,7 +22,7 @@ describe('clothes', () => {
 });
 describe('conversation', () => {
   it('gives everyone something to say, with two answers each', () => {
-    for (const p of PEOPLE) {
+    for (const p of LIVING.map((id) => ({ id }))) {
       expect(TALKS[p.id].length).toBeGreaterThanOrEqual(4);
       for (const t of TALKS[p.id]) for (const s of [t.say, ...t.a, ...t.b]) {
         expect(s.length).toBeGreaterThan(1);
@@ -30,9 +30,5 @@ describe('conversation', () => {
       }
       for (const t of TALKS[p.id]) expect(Math.max(t.a[0].length, t.b[0].length)).toBeLessThan(34);
     }
-  });
-  it('does not repeat itself until everything is said', () => {
-    const said = new Set(Array.from({ length: TALKS.mira.length }, (_, i) => talkFor('mira', i)?.say));
-    expect(said.size).toBe(TALKS.mira.length);
   });
 });

@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import type { Animal } from './animals';
 import type { AudioEngine } from './audio';
 import { BUILDS, BUILD_BY_KIND, Builds, isHut, type Live } from './builds';
-import { mayBe, type PersonId } from './cast';
+import type { Past } from './before';
+import type { PersonId } from './cast';
+import { LINES, type Gift, type GiftKind, type Left } from './kind';
+import { next as nextOf } from './lives';
+import { airOf, ending, feel, folded, pairAt, story, type Pair, type Stop } from './memory';
 import { Company, LOGS } from './company';
 import { FILL } from './people';
 import { Environment, U, natural, qs } from './env';
@@ -25,7 +29,7 @@ import { Post } from './post';
 import { GLADES, GLADE_GLSL, Realm, TREES_TO_CLAIM, gladeAt, gladeUniform, survey, type GladeState } from './realm';
 import { dayKey, type Deed } from './wishes';
 import { Wonders, type WonderId } from './wonders';
-import { GARDEN_RADIUS, maxTrees, sameDay, writeSave, type BuildKind, type FindId, type Save, type TreeSave } from './state';
+import { GARDEN_RADIUS, maxTrees, sameDay, writeSave, type BuildKind, type BuildSave, type FindId, type Save, type TreeSave } from './state';
 import { EDGE, PLACES, TRAILS, gate, type Place, type Secret } from './places';
 import { HILL, HOME, POND, WORLD, dry, heightAt, heightTexture, shore, terrainTiles, waterAt } from './terrain';
 import { Evening } from './evening';
@@ -54,7 +58,7 @@ export interface WorldEvents {
   change: () => void;
   caption: (tree: TreeSave | null) => void;
   met: (creature: string) => void;
-  tour: (step: { i: number; n: number; tree: TreeSave } | null) => void;
+  tour: (s: ({ i: number; n: number } & Stop) | null) => void;
   actions: (a: Action[]) => void;
   view: (v: View) => void;
   labels: (l: Label[]) => void;
@@ -70,13 +74,21 @@ export interface WorldEvents {
   /** Somewhere new, out beyond the forest. */
   arrive: (p: Place) => void;
   secret: (s: Secret) => void;
+  /** Something one of the nine left behind; null is the book behind the small door. */
+  page: (p: Past | null, how: 'new' | 'again' | 'after' | 'door') => void;
+  /** Somebody wants to read what they told a tree. */
+  unfold: (t: TreeSave) => void;
+  /** Two feelings have made somewhere new. */
+  blend: (p: Pair) => void;
+  /** A stranger's gift, up close. */
+  gift: (g: Gift) => void;
   /** Which way the compass points: radians clockwise from straight ahead. */
   needle: (n: { angle: number; text: string } | null) => void;
   /** The phone took the graphics away; the page has to start again. */
   lost: () => void;
 }
 export type View = 'eyes' | 'follow' | 'side' | 'sky' | 'top';
-export type ActionId = 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip'
+export type ActionId = 'unfold' | 'slip' | 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip'
   | 'talk' | 'say0' | 'say1' | 'hello' | 'along' | 'apart' | 'help' | 'gather' | 'give' | 'toast' | 'eat' | 'log' | 'warm' | 'mug' | 'more' | 'less' | 'water' | 'touch' | 'smell' | 'stroke' | 'sneak' | 'upright' | 'ground' | 'lie' | 'sofa' | 'floor' | 'tent' | 'mat' | 'evePlant' | 'eveNight' | 'eveStay' | `b:${string}`;
 export interface Action { id: ActionId; label: string; /** Why it cannot be done yet. */ shut?: string }
 export interface Label { id: string; x: number; y: number; text: string; sub: string; kind: 'held' | 'free' | 'ready' | 'friend' | 'kin' | 'say'; alpha: number; /** How far an animal has noticed you, 0 to 1. */ fill?: number }
@@ -114,7 +126,7 @@ export class World {
   readonly realm = new Realm();
   glades: GladeState[] = [];
   /** The grove being visited, or null at home. */
-  visiting: { grove: Grove; peer: string } | null = null;
+  visiting: { grove: Grove; peer: string; /** Whose it is, for leaving something; and whether they are a stranger to you. */ uid?: string; stranger?: boolean } | null = null;
   friends: Friend[] = [];
   readonly wonders = new Wonders();
   readonly boat = new Boat();
@@ -182,6 +194,13 @@ export class World {
   private lanterns = new Map<string, { root: THREE.Group; x: number; z: number; glow: number }>();
   private extent = 0;
   doings!: Doings;
+  /** Hours away before this visit; whoever you meet first may mention it. */
+  gone = 0;
+  private feelIn = 0;
+  private pairFor = 0;
+  private pair: Pair | null = null;
+  private slips = new Map<string, THREE.Object3D>();
+  private left = new Map<string, BuildSave>();
   beyond!: Beyond;
   ritual!: Ritual;
   readonly evening = new Evening(this);
@@ -213,7 +232,7 @@ export class World {
   private fwd = new THREE.Vector3();
   private pulse: THREE.Mesh;
   private pulseT = 9;
-  private tour: { list: TreeSave[]; i: number; wait: number } | null = null;
+  private tour: { list: Stop[]; i: number; wait: number; undo: () => void } | null = null;
   private fixedRes = qs.has('fixedres');
   private yawV = 0;
   private tick = false;
@@ -357,7 +376,7 @@ export class World {
     this.beyond.start();
     this.company.extra = () => this.beyond.fireside(this.seat?.kind === 'log' ? this.builds.nearest(['fire'], this.pos.x, this.pos.z, 4.5) : null);
     this.company.held = (f) => this.beyond.logs(f);
-    this.company.may = (id) => mayBe(id, this.home.bonds);
+    this.company.wants = (id) => !this.evening.on && !!nextOf(this.home, id);
     this.scene.add(this.doings.group, this.beyond.group);
     this.life.animals.onMet = (a) => this.reached(a);
     this.company.instrument = () => this.instrument();
@@ -679,7 +698,7 @@ export class World {
     g.globalCompositeOperation = 'lighter';
     this.finds.sync(this.save.glades, this.visiting ? [] : this.save.finds);
     this.finds.group.visible = !this.visiting;
-    this.builds.sync([...this.save.builds, ...STANDING]);
+    this.builds.sync([...this.save.builds, ...STANDING, ...this.given()]);
     this.forest.clear = [...this.builds.footprints(), ...(this.visiting ? [] : this.finds.spots()), [JETTY.x, JETTY.z, 1.1], [this.boat.jetty.position.x, this.boat.jetty.position.z, 2.6]];
     this.litter(g, this.save.trees);
     // Turned earth round anything newly planted; the grass closes over it as it grows.
@@ -719,6 +738,7 @@ export class World {
     this.frameForest();
     this.forest.sync(this.ritual?.hides ? this.save.trees.filter((t) => t !== this.ritual.hides) : this.save.trees, this.look);
     const n = this.save.trees.length || 1;
+    this.noticeSlips();
     this.env.sorrow = this.save.trees.filter((t) => t.mood === 'sorrow').length / Math.max(6, n);
     this.life.dusk = this.env.hour > 16.5 || this.env.hour < 8.5;
     this.life.setForest(this.save.trees, this.forest, this.env.day < 0.5);
@@ -853,27 +873,45 @@ export class World {
 
   // ------------------------------------------------------------ memory walk
   startTour() {
-    const list = [...this.save.trees].sort((a, b) => a.planted - b.planted);
+    const list = story(this.save.trees);
     if (!list.length) return;
     this.leaveBoat();
     this.beyond.leave();
     if (Math.hypot(this.pos.x, this.pos.z) > 80) this.moveTo(0, 8, 0.3);
     this.ground();
     this.stand();
-    // A long history is sampled evenly, always ending with the newest tree.
-    const n = Math.min(12, list.length);
-    this.tour = { list: Array.from({ length: n }, (_, i) => list[n === 1 ? 0 : Math.round((i * (list.length - 1)) / (n - 1))]), i: 0, wait: 0 };
-    this.ev.tour({ i: 0, n, tree: this.tour.list[0] });
+    // The whole story takes one day: first light at the first tree, evening at the last.
+    this.tour = { list, i: 0, wait: 0, undo: this.env.mark() };
+    this.fade = 1;
+    this.env.waitFor(list[0].hour, true);
+    this.env.fair();
+    this.leg();
+  }
+  /** On to the next stop: its hour of the day, and its time of the year. */
+  private leg() {
+    const T = this.tour!, s = T.list[T.i], left = s.hour - this.env.hour;
+    if (T.i && left > 0.05 && left < 12) this.env.waitFor(s.hour);
+    this.env.pace = 0.12;
+    this.env.recall(s.tree.planted);
+    this.forest.setSeason(this.env.weights());
+    this.ev.tour({ i: T.i, n: T.list.length, ...s });
   }
   stopTour() {
     if (!this.tour) return;
+    const { undo, i, list } = this.tour;
     this.tour = null;
+    this.fade = 0.9;
+    undo();
+    this.env.pace = 1;
+    this.env.recall(null);
+    this.forest.setSeason(this.env.weights());
+    if (i >= list.length) this.ev.toast(ending(this.save.trees), true);
     this.ev.tour(null);
   }
   private guide(dt: number): { x: number; z: number } | null {
     const T = this.tour;
     if (!T) return null;
-    const t = T.list[T.i];
+    const t = T.list[T.i].tree;
     const dx = t.x - this.pos.x, dz = t.z - this.pos.z, d = Math.hypot(dx, dz);
     const h = treeHeight(t);
     const stop = 3 + h * 0.5;
@@ -907,11 +945,11 @@ export class World {
     }
     T.wait += dt;
     turn(Math.atan2(-dx, -dz), Math.min(0.45, Math.atan2(h * 0.55 - 1.6, d)), 1);
-    if (T.wait > 6.5) {
+    if (T.wait > (t.note && !folded(t) ? 7 + t.note.length * 0.04 : 5.5)) {
       T.i++;
       T.wait = 0;
       if (T.i >= T.list.length) this.stopTour();
-      else this.ev.tour({ i: T.i, n: T.list.length, tree: T.list[T.i] });
+      else this.leg();
     }
     return { x: 0, z: 0 };
   }
@@ -1188,7 +1226,16 @@ export class World {
       this.actionIn = 0;
       return;
     }
-    if (id === 'claim') {
+    if (id === 'slip') {
+      const g = this.save.gifts.find((q) => (q.kind === 'line' || !q.seen) && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < 2.4);
+      if (!g) return;
+      this.turnTo(g.x, g.z);
+      this.crouch = 2.4;
+      this.audio.rustle();
+      g.seen = true;
+      this.ev.gift(g);
+      this.store();
+    } else if (id === 'claim') {
       const g = this.nearCairn();
       if (!g?.ready || this.visiting) return;
       this.save.glades.push(g.glade.id);
@@ -1349,6 +1396,8 @@ export class World {
     this.actionIn = 0;
   }
   /** The night goes by: breath slows, the window turns, and then it is morning. */
+  /** You have slept, and it is morning. */
+  onWake: () => void = () => {};
   private dream(dt: number) {
     if (!this.asleep || (this.seat?.kind !== 'bed' && this.seat?.kind !== 'lie')) return;
     const was = this.asleep;
@@ -1365,6 +1414,7 @@ export class World {
     this.company.me?.act('stretch');
     this.refresh();
     this.ev.toast('Morning. The first light is already in the trees.');
+    this.onWake();
     this.ev.deed('sleep');
   }
   /** The nearest animal in front of you that is settled enough to notice you. */
@@ -1513,7 +1563,7 @@ export class World {
     }
   }
   private follow(dt: number) {
-    const led = this.seeking || !!this.doings.errand || !!this.beyond.lead() || !!this.evening.lead();
+    const led = this.seeking || !!this.doings.errand || !!this.beyond.lead() || !!this.evening.lead() || !!this.unseen;
     if (led && (this.needleIn -= dt) <= 0) {
       this.needleIn = 0.1;
       this.lead();
@@ -1598,6 +1648,8 @@ export class World {
     if (this.builds.nearest(['mat'], this.pos.x, this.pos.z, 1.8)) return [{ id: 'mat', label: 'Sit on the blanket' }, { id: 'lie', label: 'Lie back' }];
     if (!this.visiting && this.finds.standing('chest', this.pos.x, this.pos.z, 2) && this.save.chest !== dayKey()) return [{ id: 'chest', label: 'Look inside' }];
     if (!this.visiting && this.finds.standing('rocker', this.pos.x, this.pos.z, 2)) return [{ id: 'rock', label: 'Sit and rock' }];
+    const slip = this.save.gifts.find((q) => (q.kind === 'line' || !q.seen) && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < 2);
+    if (slip) return [{ id: 'slip', label: slip.kind === 'line' ? 'Read the slip of paper' : `See who left the ${slip.kind}` }];
     if (this.radio && Math.hypot(this.radio.x - this.pos.x, this.radio.z - this.pos.z) < 2.2) return [...tunes, { id: 'quiet', label: 'Pack up the radio' }];
     if (this.builds.nearest(['bench'], this.pos.x, this.pos.z, 1.7)) return [{ id: 'bench', label: 'Sit down' }];
     if (this.dist > 14 || !this.doings.idle) return [];
@@ -1609,9 +1661,126 @@ export class World {
     return [{ id: 'ground', label: 'Sit down here' }, { id: 'lie', label: 'Lie back' }, ...phones].slice(0, 4) as Action[];
   }
 
+  // --------------------------------------------------------- how it feels here
+  /** The feelings planted round you colour the light, thicken or clear the mist, and choose the birds and the music. */
+  private sense(dt: number) {
+    if ((this.feelIn -= dt) <= 0) {
+      this.feelIn = 0.5;
+      const f = feel(this.save.trees, this.pos.x, this.pos.z), p = pairAt(f);
+      this.mood = airOf(f);
+      this.audio.setPlace(f);
+      this.pairFor = p && p === this.pair ? this.pairFor + 0.5 : 0;
+      this.pair = p;
+      const quiet = this.active && !this.visiting && !this.tour && !this.film && !this.photo && !this.choosing && !this.evening.on && !this.evening.showing && !this.ritual.on && this.dist < 14 && !this.seat && this.doings.idle;
+      if (p && quiet && this.pairFor > 5 && !this.home.met.includes(`pair-${p.of.join('-')}`)) {
+        this.home.met.push(`pair-${p.of.join('-')}`);
+        this.ev.blend(p);
+      }
+    }
+    const a = this.env.air, k = Math.min(1, dt * 0.45), m = this.mood;
+    for (let i = 0; i < 3; i++) a.light[i] += (m.light[i] - a.light[i]) * k;
+    a.mist += (m.mist - a.mist) * k;
+    a.wind += (m.wind - a.wind) * k;
+  }
+  private mood = airOf(feel([], 0, 0));
+
+  // -------------------------------------------------------- what strangers leave
+  /** The lanterns and benches among the gifts, as things that can stand. */
+  private given(): BuildSave[] {
+    return this.save.gifts.filter((g) => g.kind !== 'line').map((g, i) => {
+      let b = this.left.get(g.id);
+      if (!b || b.x !== g.x) this.left.set(g.id, (b = { id: -5000 - this.left.size - i, kind: g.kind as BuildKind, x: g.x, z: g.z, rot: (g.at % 628) / 100, made: 0 }));
+      return b;
+    });
+  }
+  private get unseen(): Gift | null {
+    return this.visiting ? null : (this.home.gifts.find((g) => !g.seen) ?? null);
+  }
+  /** A flat stone, with a slip of paper under it. */
+  private noticeSlips() {
+    const now = this.save.gifts.filter((g) => g.kind === 'line');
+    for (const [id, o] of this.slips) if (!now.some((g) => g.id === id)) {
+      this.scene.remove(o);
+      this.slips.delete(id);
+    }
+    for (const g of now) {
+      let o = this.slips.get(g.id);
+      if (!o) {
+        o = new THREE.Group();
+        const slab = new THREE.SphereGeometry(1, 22, 14), p = slab.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.09 * Math.sin(x * 4 + z * 3) + 0.05 * Math.sin(z * 9 - x * 5);
+          p.setXYZ(i, x * 0.15 * k, Math.sign(y) * Math.abs(y) ** 0.6 * 0.034 + 0.03, z * 0.105 * k);
+        }
+        slab.computeVertexNormals();
+        const rock = new THREE.Mesh(slab, natural(new THREE.MeshLambertMaterial({ color: 0x8b877c }), { key: 'slab', color: 'diffuseColor.rgb *= .6 + .7 * nNoise(vWP.xz * 38.) * nNoise(vWP.xz * 9. + 3.) + .2 * nNoise(vWP.xz * 120.);' }));
+        const leaf = new THREE.PlaneGeometry(0.3, 0.2, 10, 1).rotateX(-Math.PI / 2), q = leaf.attributes.position;
+        for (let i = 0; i < q.count; i++) q.setY(i, 0.012 + Math.max(0, Math.abs(q.getX(i)) - 0.09) ** 1.3 * 0.55);
+        leaf.computeVertexNormals();
+        const paper = new THREE.Mesh(leaf, natural(new THREE.MeshLambertMaterial({ color: 0xe9dfc6, side: THREE.DoubleSide }), { key: 'mug' }));
+        paper.rotation.y = 0.35;
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffd98a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false, opacity: 0.55 }));
+        halo.position.y = 0.16;
+        halo.scale.setScalar(0.6);
+        halo.layers.set(1);
+        rock.castShadow = paper.receiveShadow = true;
+        o.add(paper, rock, halo);
+        o.position.set(g.x, heightAt(g.x, g.z) + 0.03, g.z);
+        o.rotation.y = (g.at % 628) / 100;
+        this.scene.add(o);
+        this.slips.set(g.id, o);
+      }
+      o.children[2].visible = !g.seen;
+    }
+  }
+  /** Leave something in the forest you are visiting. Null if there is no room just here. */
+  leave(kind: GiftKind, line: number): Left | null {
+    const to = this.visiting;
+    if (!to) return null;
+    for (const d of [1.7, 2.4, 3.2]) for (const k of [0, 0.4, -0.4, 0.9, -0.9, 1.6, -1.6]) {
+      const x = Math.round((this.pos.x - Math.sin(this.yaw + k) * d) * 10) / 10, z = Math.round((this.pos.z - Math.cos(this.yaw + k) * d) * 10) / 10;
+      if (Math.hypot(x, z) > GARDEN_RADIUS || shore(x, z) < 1.2 || !this.open(x, z, kind === 'bench' ? 1 : 0.6) || this.save.gifts.some((g) => Math.hypot(g.x - x, g.z - z) < 1.6)) continue;
+      const at = Date.now();
+      this.save.gifts.push({ id: `mine:${at}`, kind, line, x, z, at, seen: true });
+      this.turnTo(x, z);
+      this.crouch = 3;
+      this.audio.plantFeeling();
+      buzz('good');
+      this.refresh();
+      return { to: to.uid ?? '', kind, line, x, z, at, thanked: false };
+    }
+    this.ev.toast('There is no room just here. Walk to a clearer spot.', true);
+    return null;
+  }
+  /** Something has come for you. It goes where it was left, or as near as your trees allow. */
+  receive(g: Omit<Gift, 'seen'>) {
+    const s = this.home;
+    let { x, z } = g;
+    for (let i = 0; i < 60; i++) {
+      const X = g.x + Math.cos(i * 2.4) * Math.sqrt(i) * 0.7, Z = g.z + Math.sin(i * 2.4) * Math.sqrt(i) * 0.7;
+      if (Math.hypot(X, Z) > GARDEN_RADIUS || shore(X, Z) < 1.2 || s.trees.some((t) => Math.hypot(t.x - X, t.z - Z) < 1.7) || s.gifts.some((q) => Math.hypot(q.x - X, q.z - Z) < 1.4) || !this.open(X, Z, 0.7)) continue;
+      x = X;
+      z = Z;
+      break;
+    }
+    s.gifts.push({ ...g, line: Math.min(LINES.length - 1, g.line), x, z, seen: false });
+    s.had.push(g.id);
+    if (!this.visiting) this.refresh();
+    this.store();
+  }
+  /** Take away something that was left here. */
+  clearGift(id: string) {
+    const s = this.home, i = s.gifts.findIndex((g) => g.id === id);
+    if (i < 0) return;
+    if (!s.had.includes(id)) s.had.push(id);
+    s.gifts.splice(i, 1);
+    this.refresh();
+    this.store();
+  }
+
   // -------------------------------------------------------------- visiting
   /** Walk in someone else's forest, or come home with null. */
-  async visit(to: { grove: Grove; peer: string } | null) {
+  async visit(to: World['visiting']) {
     this.fade = 1;
     this.stopTour();
     this.stopFilm();
@@ -1650,7 +1819,7 @@ export class World {
   renew(grove: Grove) {
     if (!this.visiting) return;
     this.visiting.grove = grove;
-    this.save = asSave(grove, this.home);
+    this.save = { ...asSave(grove, this.home), gifts: this.save.gifts };
     this.refresh();
     this.ev.change();
   }
@@ -1833,7 +2002,7 @@ export class World {
   /** What the compass leads to: something hidden, a cairn that is ready, or whoever is about. */
   private lead() {
     // With the compass out, it is the compass you follow, unless you asked for a place.
-    const e = this.evening.lead() ?? this.doings.lead() ?? (this.seeking && !this.beyond.goal ? null : this.beyond.lead());
+    const e = this.evening.lead() ?? this.doings.lead() ?? (this.seeking && !this.beyond.goal ? null : (this.beyond.lead() ?? (this.unseen ? { x: this.unseen.x, z: this.unseen.z, n: 'Something was left for you' } : null)));
     if (e) {
       const dx = e.x - this.pos.x, dz = e.z - this.pos.z;
       return this.ev.needle({ angle: this.yaw - Math.atan2(-dx, -dz), text: `${e.n} · ${Math.max(1, Math.round(Math.hypot(dx, dz) / 0.75))} paces` });
@@ -1855,6 +2024,19 @@ export class World {
     if (this.sneaking) return a.alert < 0.2 ? 'has not noticed you' : a.alert < 0.55 ? 'is listening' : 'has seen something. Stop';
     return stage(a.kin?.trust ?? 0).toLowerCase();
   }
+  /** Somebody else's words never cover your own head: they go above it, or else to one side. */
+  private clearOf(x: number, y: number, half: number, tall: number, w: number, h: number): [number, number] {
+    const me = this.company.me;
+    if (!me || this.dist < 0.9 || !me.root.visible) return [x, y];
+    me.head.getWorldPosition(this.v).y += 0.1;
+    this.v.project(this.camera);
+    if (this.v.z > 1) return [x, y];
+    const X = (this.v.x * 0.5 + 0.5) * w, Y = (0.5 - this.v.y * 0.5) * h, r = Math.min(70, (0.17 * h) / (Math.max(1, this.dist) * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) + 8);
+    if (Math.abs(X - x) > half + r || y < Y - r || y - tall > Y + r) return [x, y];
+    if (Y - r - tall > 62) return [x, Y - r];
+    const side = X > w / 2 ? X - r - half : X + r + half;
+    return side - half > 6 && side + half < w - 6 ? [side, y] : [x, Math.min(h * 0.72, Y + r + tall)];
+  }
   private updateLabels() {
     const out: Label[] = [], w = window.innerWidth, h = window.innerHeight;
     const at = (id: string, x: number, y: number, z: number, text: string, sub: string, kind: Label['kind'], alpha: number) => {
@@ -1872,8 +2054,16 @@ export class World {
         // Words stay on screen even when the speaker is beside you, out of view.
         l.p.head.getWorldPosition(this.v).y += 0.3;
         this.v.project(this.camera);
-        const back = this.v.z > 1, half = Math.min(128, w * 0.36), X = (back ? (this.v.x > 0 ? 0.1 : 0.9) : this.v.x * 0.5 + 0.5) * w, Y = back ? h * 0.42 : (0.5 - this.v.y * 0.5) * h;
-        out.push({ id: `say${l.p.root.id}`, x: Math.min(w - half - 12, Math.max(half + 12, X)), y: Math.min(h * 0.62, Math.max(168, Y)), text: l.text, sub: l.p === this.company.me ? '' : l.p.def.name, kind: 'say', alpha: Math.min(1, l.left / 0.5) });
+        const back = this.v.z > 1, half = Math.min(128, w * 0.36), mine = l.p === this.company.me, X = Math.min(w - half - 12, Math.max(half + 12, (back ? (this.v.x > 0 ? 0.1 : 0.9) : this.v.x * 0.5 + 0.5) * w)), Y = Math.min(h * 0.62, Math.max(168, back ? h * 0.42 : (0.5 - this.v.y * 0.5) * h));
+        const tall = 38 + Math.ceil(l.text.length / 27) * 21, at = back ? 0 : (this.v.x * 0.5 + 0.5) * w;
+        let [x, y] = mine ? [X, Y] : this.clearOf(X, Y, half, tall, w, h);
+        // Held sideways there is no room above a head, so the words go beside it, away from you.
+        if (!back && h < 480 && (0.5 - this.v.y * 0.5) * h < 160) {
+          const you = this.company.me && !mine ? (this.company.me.root.getWorldPosition(this.v).project(this.camera).x * 0.5 + 0.5) * w : at > w / 2 ? 0 : w, side = you > at ? -1 : 1;
+          x = Math.min(w - half - 12, Math.max(half + 12, at + side * (half + 34)));
+          y = Math.max(tall + 118, Math.min(h * 0.62, y));
+        }
+        out.push({ id: `say${l.p.root.id}`, x, y, text: l.text, sub: mine ? '' : l.p.def.name, kind: 'say', alpha: Math.min(1, l.left / 0.5) });
       }
       const wary = this.dist < 14 && !this.visiting ? this.closest(this.sneaking ? 15 : 8) : null;
       if (wary && !wary.kin?.name) at('wary', wary.pos.x, wary.pos.y + { deer: 1.62, stag: 2.4, fox: 0.85 }[wary.kind], wary.pos.z, { deer: 'Wild deer', stag: 'Wild stag', fox: 'Wild fox' }[wary.kind], this.mind(wary), 'kin', 1);
@@ -2345,6 +2535,7 @@ export class World {
     }
     this.pond.setRain(this.env.rain);
     this.pond.follow(this.pos);
+    this.sense(dt);
     const w = this.env.weights();
     if (this.frames % 20 === 0) this.shade = [...this.save.trees, ...this.forest.wild].filter((t) => Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < 26);
     const near = this.shade;
@@ -2363,7 +2554,7 @@ export class World {
       this.captionIn = 0.3;
       this.camera.getWorldDirection(this.fwd);
       let best: TreeSave | null = null, bs = 0.88;
-      if (this.tour) best = this.tour.wait > 0 ? this.tour.list[this.tour.i] : null;
+      if (this.tour) best = this.tour.wait > 0 ? this.tour.list[this.tour.i].tree : null;
       else if (this.dist < 9 && !this.visiting && !this.seat && !this.placing && !this.boat.aboard && !this.choosing) for (const t of this.save.trees) {
         this.v.set(t.x - this.pos.x, 0, t.z - this.pos.z);
         const d = this.v.length();

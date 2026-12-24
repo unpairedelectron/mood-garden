@@ -2,6 +2,7 @@
 // the shared uniforms `U`, which every material in the grove reads.
 
 import * as THREE from 'three';
+import type { Air } from './memory';
 import type { Settings } from './state';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/`;
@@ -211,6 +212,10 @@ export class Environment {
   sorrow = 0;
   private warp: { h: number; left: number } | null = null;
   private shift = 0;
+  /** What the feelings planted round you do to the light, the mist and the wind. */
+  air: Air = { light: [1, 1, 1], mist: 0, wind: 0 };
+  /** Another time of year for a while, 0..3; null for now. */
+  then: number | null = null;
   private settings: Settings;
   private info!: { low: number; skies: Record<SkyId | 'overcast', SkyInfo> };
   private tex = new Map<string, THREE.Texture>();
@@ -301,6 +306,15 @@ export class Environment {
   /** How fast the light moves; slower on the first evening. */
   pace = 1;
   /** Clear skies, for a while. */
+  /** Remember the hour, to come back to it. */
+  mark(): () => void {
+    const h = this.hour, s = this.shift, at = Date.now();
+    return () => {
+      this.warp = null;
+      this.shift = s;
+      if (this.settings.time !== 'clock') this.hour = (h + (Date.now() - at) / 6e4) % 24;
+    };
+  }
   fair() {
     if (this.fixedWeather) return;
     this.weather = 'clear';
@@ -315,24 +329,29 @@ export class Environment {
     this.applySeason();
   }
 
+  private seasonOf(d: Date) {
+    const m = d.getMonth() + d.getDate() / 31; // 2 = 1 March
+    const q = ((m - 2 + (this.settings.hemisphere === 'south' ? 6 : 0) + 12) % 12) / 3;
+    return q < 3 ? q : q < 3.5 ? 2 + (q - 3) * 2 : (q - 3.5) * 1.4; // the calendar's winter is half late gold, half early blossom
+  }
+  /** See the forest at another time of year; null for now. */
+  recall(at: number | null) {
+    this.then = at === null ? null : this.seasonOf(new Date(at));
+    U.uAutumn.value = this.weights()[2];
+  }
   private applySeason() {
     const forced = qs.get('season') ?? this.settings.season;
     let s: number;
     if (forced !== 'auto') s = Math.max(0, SEASONS.indexOf(forced as (typeof SEASONS)[number])) + 0.5;
-    else {
-      const d = new Date();
-      const m = d.getMonth() + d.getDate() / 31; // 2 = 1 March
-      const q = ((m - 2 + (this.settings.hemisphere === 'south' ? 6 : 0) + 12) % 12) / 3;
-      s = q < 3 ? q : q < 3.5 ? 2 + (q - 3) * 2 : (q - 3.5) * 1.4; // the calendar's winter is half late gold, half early blossom
-    }
+    else s = this.seasonOf(new Date());
     this.season = s;
     const w = this.weights();
     U.uAutumn.value = w[2];
   }
   /** Blend weights for spring, summer and autumn. Seasons hold, then turn over their last weeks. */
   weights(): [number, number, number] {
-    const i = Math.floor(this.season) % 3;
-    const k = smooth(0.72, 1, this.season - Math.floor(this.season));
+    const s = this.then ?? this.season, i = Math.floor(s) % 3;
+    const k = smooth(0.72, 1, s - Math.floor(s));
     const w: [number, number, number] = [0, 0, 0];
     w[i] = 1 - k;
     w[(i + 1) % 3] += k;
@@ -377,7 +396,7 @@ export class Environment {
     const pour = w === 'rain' && this.cloud > 0.7 ? 1 : 0;
     this.rain = go(this.rain, pour, 0.07);
     U.uWet.value = go(U.uWet.value, this.rain > 0.3 ? 1 : 0, this.rain > 0.3 ? 0.05 : 0.008);
-    U.uWind.value = go(U.uWind.value, w === 'breeze' ? 2.1 : w === 'rain' ? 1.5 : w === 'mist' ? 0.4 : 0.9, 0.12);
+    U.uWind.value = go(U.uWind.value, w === 'breeze' ? 2.1 : w === 'rain' ? 1.5 : w === 'mist' ? 0.4 : 0.9 + this.air.wind, 0.12);
 
     // ---- blend the two photographed skies
     const f = this.fade();
@@ -422,6 +441,10 @@ export class Environment {
     const turn = f.a === f.b ? 1 : Math.pow(Math.abs(k * 2 - 1), 0.7);
     const power = S.power * turn * (1 - cl * 0.86);
     this.c1.setRGB(...S.sun);
+    const by = this.air.light;
+    this.c1.r *= by[0];
+    this.c1.g *= by[1];
+    this.c1.b *= by[2];
     this.sun.color.copy(this.c1);
     this.sun.intensity = power;
     U.uSunColor.value.copy(this.c1).multiplyScalar(power / Math.PI);
@@ -445,11 +468,12 @@ export class Environment {
     fs.multiply(this.c2.setRGB(1 + 0.4 * ev, 1 + 0.02 * ev, 1 - 0.34 * ev));
     fog.multiply(this.c2.setRGB(1 + 0.16 * ev, 1 - 0.02 * ev, 1 - 0.1 * ev));
     const lift = 1 + 0.25 * (1 - night) * (1 - cl) * (1 - dusk);
-    fog.multiplyScalar(lift);
-    fs.multiplyScalar(lift);
+    fog.multiplyScalar(lift).multiply(this.c2.setRGB(...by));
+    fs.multiplyScalar(lift).multiply(this.c2.setRGB(...by));
     // A little neutral fill keeps shaded greens from turning blue.
     const L = zen.r * 0.25 + zen.g * 0.6 + zen.b * 0.15;
     zen.lerp(this.c2.setRGB(L, L, L), 0.45);
+    zen.multiply(this.c2.setRGB(...by));
     this.hemi.color.copy(zen);
     this.hemi.groundColor.setRGB(L * 0.34, L * 0.33, L * 0.22);
     this.hemi.intensity = amb * 2.6;
@@ -457,7 +481,7 @@ export class Environment {
     U.uGround.value.copy(this.hemi.groundColor).multiplyScalar((amb * 2.6) / Math.PI);
     const misty = w === 'mist' ? 1 : 0;
     U.uFogDensity.value += (mix(A.fog, B.fog) + cl * 0.004 + misty * 0.006 + this.rain * 0.003 - U.uFogDensity.value) * Math.min(1, dt * 0.4 + (dt < 0.002 ? 1 : 0));
-    U.uMist.value += (mix(A.mist, B.mist) + misty * 1.3 - U.uMist.value) * Math.min(1, dt * 0.25 + (dt < 0.002 ? 1 : 0));
+    U.uMist.value += (mix(A.mist, B.mist) + misty * 1.3 + this.air.mist - U.uMist.value) * Math.min(1, dt * 0.25 + (dt < 0.002 ? 1 : 0));
     u.uHazeSky.value = Math.min(1, U.uFogDensity.value * 55 + U.uMist.value * 0.35);
     this.exposure = mix(A.exposure, B.exposure);
   }

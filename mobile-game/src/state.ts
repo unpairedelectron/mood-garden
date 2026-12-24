@@ -2,7 +2,10 @@
 
 import { grow } from './growing';
 import { MOOD_BY_ID, type MoodId } from './moods';
-import { isPerson, type PersonId } from './cast';
+import { FRIENDS, PERSON, isPerson, type PersonId } from './cast';
+import { BEFORE, SIGN } from './before';
+import { tidyGifts, tidyLeft, type Gift, type Left } from './kind';
+import { LIVES, LIVING, isLife, newLives, type Life, type LifeId } from './lives';
 import { LEVELS, settled } from './levels';
 import { mirror } from './native';
 import { isPlace, isSecret, parcelOf, type PlaceId, type SecretId } from './places';
@@ -22,6 +25,11 @@ export interface TreeSave {
   growth: number;
   /** When it was last watered. */
   drank?: number;
+  /** When words left with a sorrow were unfolded again, and what you said back. */
+  read?: number;
+  back?: string;
+  /** When it last asked whether you were ready. */
+  asked?: number;
 }
 export type BuildKind = 'cabin' | 'round' | 'fire' | 'lantern' | 'bench' | 'table' | 'barrel' | 'basket' | 'tent' | 'mat';
 export interface BuildSave { id: number; kind: BuildKind; x: number; z: number; rot: number; made: number }
@@ -117,6 +125,17 @@ export interface Save {
   eve: number;
   /** The day your forest last showed you round. */
   homed: string;
+  /** When you first came here. */
+  begun: number;
+  /** How far each of the three has got with their story. */
+  lives: Record<LifeId, Life>;
+  /** Whose pages you have found, of those who lived here before; and what you wrote in the book yourself (1 is the first line). */
+  pages: PersonId[];
+  signed: number;
+  /** What strangers have left here, what you have left elsewhere, and every gift that ever arrived. */
+  gifts: Gift[];
+  left: Left[];
+  had: string[];
 }
 
 export const KEY = 'moodgarden.grove.v1';
@@ -144,6 +163,7 @@ export function freshSave(): Save {
     builds: [], glades: ['home'], forestName: '', nick: '', open: false, kin: [], day: { key: '', ids: [], done: [] }, lanterns: 1, guide: {}, sky: [],
     who: '', lived: 0, level: 0, ever: [], finds: [], heard: [], seeds: 0, chest: '', tea: 0, wear: { ...BARE }, bonds: {},
     places: [], secrets: [], folk: [], parcel: '', sent: [], skim: 0, dog: 0, chess: '', ribbon: '', gnome: '', eve: 0, homed: '',
+    begun: 0, lives: newLives(), pages: [], signed: 0, gifts: [], left: [], had: [],
   };
 }
 const calmMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -173,7 +193,7 @@ export function tidy(raw: unknown): Save | null {
   const spot = (q: Record<string, unknown>): [number, number] => dry(num(q.x, 0, -GARDEN_RADIUS, GARDEN_RADIUS), num(q.z, 0, -GARDEN_RADIUS, GARDEN_RADIUS), 2);
   const trees = arr(s.trees).filter((t) => typeof t.mood === 'string' && Object.hasOwn(MOOD_BY_ID, t.mood)).slice(0, 200).map((t): TreeSave => {
     const [x, z] = spot(t);
-    return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1), ...(num(t.drank, 0, 0) ? { drank: num(t.drank, 0, 0) } : {}) };
+    return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1), ...(num(t.drank, 0, 0) ? { drank: num(t.drank, 0, 0) } : {}), ...(num(t.read, 0, 0) ? { read: num(t.read, 0, 0) } : {}), ...(str(t.back, 120) ? { back: str(t.back, 120) } : {}), ...(num(t.asked, 0, 0) ? { asked: num(t.asked, 0, 0) } : {}) };
   });
   const builds = arr(s.builds).filter((b) => BUILD_KINDS.includes(b.kind as BuildKind)).slice(0, 72).map((b): BuildSave => {
     const [x, z] = spot(b);
@@ -188,6 +208,13 @@ export function tidy(raw: unknown): Save | null {
   if (s.guide && typeof s.guide === 'object') for (const [k, v] of Object.entries(s.guide)) if (k.length < 16 && Number.isInteger(v)) guide[k] = v as number;
   const bonds: Record<string, number> = {};
   if (s.bonds && typeof s.bonds === 'object') for (const [k, v] of Object.entries(s.bonds)) if (isPerson(k)) bonds[k] = Math.floor(num(v, 0, 0, 999));
+  const told = (s.lives ?? {}) as Record<string, Record<string, unknown> | undefined>, lives = newLives();
+  for (const id of LIVING) {
+    const l = told[id] ?? {};
+    lives[id] = { n: Math.floor(num(l.n, 0, 0, LIVES[id].tells.length)), day: str(l.day, 12), tree: Math.floor(num(l.tree, Math.max(0, ...trees.map((t) => t.id)), 0)), small: Math.floor(num(l.small, 0, 0, 99)) };
+  }
+  // A forest from before the pages: whoever was your friend out there is known already, and can still be you.
+  const pages = Array.isArray(s.pages) ? words(s.pages, 20) : BEFORE.map((p) => p.id).filter((id) => (bonds[id] ?? 0) >= FRIENDS || s.who === id);
   const day = (s.day ?? {}) as Record<string, unknown>;
   const held = [...new Set(['home', ...words(s.glades, 9)])];
   const level = Math.floor(num(s.level, settled(trees.length, held.length), 0, LEVELS.length - 1));
@@ -195,15 +222,18 @@ export function tidy(raw: unknown): Save | null {
   return {
     v: 2, trees, builds, settings: settings as unknown as Settings, log, guide, px, pz, yaw: num(s.yaw, f.yaw),
     nextId: Math.max(num(s.nextId, 1, 1), 1 + Math.max(0, ...ids)), lastSeen: Math.min(Date.now(), num(s.lastSeen, Date.now(), 0)), sound: s.sound !== false,
-    met: words(s.met, 40), sky: words(s.sky, 10), tutorial: num(s.tutorial, 0, 0, 9), paths: str(s.paths, 60000),
+    met: words(s.met, 90), sky: words(s.sky, 10), tutorial: num(s.tutorial, 0, 0, 9), paths: str(s.paths, 60000),
     glades: held, forestName: str(s.forestName, 24), nick: str(s.nick, 16), open: s.open === true,
     kin: arr(s.kin).filter((k) => ['deer', 'stag', 'fox'].includes(k.kind as string)).slice(0, 8).map((k) => ({ kind: k.kind as Kin['kind'], name: str(k.name, 16), trust: num(k.trust, 0, 0, 9), fed: num(k.fed, 0, 0) })),
     day: { key: str(day.key, 12), ids: words(day.ids, 3) as Deed[], done: words(day.done, 3) as Deed[] }, lanterns: num(s.lanterns, 1, 0, 30),
-    who: isPerson(s.who) ? s.who : '', level, lived: Math.max(LEVELS[level].mins * 60, num(s.lived, 0, 0)), ever: words(s.ever, 40) as Deed[], finds: words(s.finds, 12).filter((f): f is FindId => (FIND_IDS as readonly string[]).includes(f)), heard: words(s.heard, 20),
+    who: isPerson(s.who) && !isLife(s.who) ? s.who : '', level, lived: Math.max(LEVELS[level].mins * 60, num(s.lived, 0, 0)), ever: words(s.ever, 40) as Deed[], finds: words(s.finds, 12).filter((f): f is FindId => (FIND_IDS as readonly string[]).includes(f)), heard: words(s.heard, 20),
     seeds: Math.floor(num(s.seeds, 0, 0, 20)), chest: str(s.chest, 12), tea: num(s.tea, 0, 0), wear: tidyWear(s.wear), bonds,
     places: words(s.places, 20).filter(isPlace), secrets: words(s.secrets, 30).filter(isSecret), folk: words(s.folk, 30).filter(isPerson), parcel: isPerson(s.parcel) && parcelOf(s.parcel) ? s.parcel : '', sent: words(s.sent, 20).filter((q): q is PersonId => isPerson(q) && !!parcelOf(q)),
     skim: Math.floor(num(s.skim, 0, 0, 99)), dog: Math.floor(num(s.dog, 0, 0, 2)) as 0 | 1 | 2, chess: str(s.chess, 12), ribbon: str(s.ribbon, 12), gnome: str(s.gnome, 12),
     eve: Math.floor(num(s.eve, isPerson(s.who) || trees.length ? 10 : 0, 0, 10)), homed: str(s.homed, 12),
+    begun: Math.min(Date.now(), num(s.begun, isPerson(s.who) || trees.length ? Math.min(Date.now(), ...log.map(([t]) => t).filter((t) => t > 0)) : 0, 0)), lives,
+    pages: pages.filter((q): q is PersonId => isPerson(q) && !!PERSON[q].far), signed: Math.floor(num(s.signed, 0, 0, SIGN.length)),
+    gifts: tidyGifts(s.gifts), left: tidyLeft(s.left), had: Array.isArray(s.had) ? [...new Set(s.had.filter((q): q is string => typeof q === 'string' && q.length < 90))].slice(-200) : [],
   };
 }
 

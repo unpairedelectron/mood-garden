@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { FOG_GLSL, U, natural } from './env';
 import { MOODS, MOOD_BY_ID, type MoodDef, type MoodId } from './moods';
+import { bloom } from './memory';
 import type { TreeSave } from './state';
 import { PLACES, POSTS, SECRETS, offTrail } from './places';
 import { HILL, LAKE, POND, POOL, SPRING, WORLD, heightAt, shore } from './terrain';
@@ -30,7 +31,8 @@ export interface Detail {
 
 const TREE_HEAD = /* glsl */ `
 attribute vec4 iPosH;   // xyz = foot, w = height (m)
-attribute vec3 iRot;    // yaw, random seed, how far the 3D version has faded in
+attribute vec3 iRot;    // yaw, random seed (whole part: how much it flowers, of 16), how far the 3D version has faded in
+varying float vBloom;
 uniform float uTime, uWind, uLens;
 varying vec3 vWorld;
 varying float vFade, vSeed;
@@ -47,6 +49,7 @@ uniform vec4 uFire;
 varying vec3 vWorld;
 varying float vFade, vSeed;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+varying float vBloom;
 vec3 shadeTree(vec3 al, vec3 n, float occ) {
   // The scans were photographed from the side; seen from above, crowns face the sky.
   n = normalize(mix(n, vec3(n.x * .5, 1., n.z * .5), .75 * uAerial));
@@ -55,7 +58,9 @@ vec3 shadeTree(vec3 al, vec3 n, float occ) {
   float leaf = smoothstep(.18, .5, (al.g - al.b) / max(al.g, .001));
   al *= mix(vec3(1.), uLeaf * (.86 + .28 * fract(vSeed * 13.7)), leaf);
   float lum = dot(al, vec3(.3, .6, .1));
-  al = mix(al, uBloom.rgb * lum * (.75 + .5 * fract(vSeed * 31.3)), uBloom.a * leaf);
+  // One tree in flower on its own: blossom gathers on some sprays and leaves others green.
+  float spray = smoothstep(-.35, .5, sin(vWorld.x * 5.3 + sin(vWorld.y * 3.1)) * sin(vWorld.y * 6.1 + vWorld.z * 3.7) + sin(vWorld.z * 4.7 + vWorld.x) * .5);
+  al = mix(al, uBloom.rgb * lum * (.75 + .5 * fract(vSeed * 31.3)), max(uBloom.a, vBloom * (.25 + .75 * spray)) * leaf);
   al *= 1. - .3 * uWet;
   vec3 V = normalize(cameraPosition - vWorld);
   float nl = dot(n, uSunDir);
@@ -68,6 +73,8 @@ vec3 shadeTree(vec3 al, vec3 n, float occ) {
   return al * (amb + uSunColor * diff * mix(.2, 1.3, open) + uSunColor * through * open * vec3(1.3, 1.5, .5));
 }`;
 
+/** A tree's own random number, with how much it is flowering in the whole part. */
+const seedOf = (t: TreeSave) => ((((t.id * 0.6180339) % 1) + 1) % 1) * 0.999 + (t.mood === 'sorrow' && t.id > 0 ? Math.round(bloom(t) * 15) : 0);
 const FAR_VERT = /* glsl */ `
 ${TREE_HEAD}
 uniform float uAspect;
@@ -89,8 +96,9 @@ void main() {
   vUv0 = cell(i0, c);
   vUv1 = cell(mod(i0 + 1., 8.), c);
   vFade = (1. - iRot.z) * lens(base);
-  vSeed = iRot.y;
-  vWorld = base + right * (position.x * H * uAspect + swayAt(base, iRot.y, position.y * position.y) * H) + vec3(0., position.y * H, 0.);
+  vSeed = fract(iRot.y);
+  vBloom = floor(iRot.y) / 16.;
+  vWorld = base + right * (position.x * H * uAspect + swayAt(base, fract(iRot.y), position.y * position.y) * H) + vec3(0., position.y * H, 0.);
   vRight = right;
   vToCam = to;
   gl_Position = vFade <= 0. ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(vWorld, 1.);
@@ -130,9 +138,9 @@ void main() {
   vec3 lc = vec3(aC.x * cy + aC.z * sy, aC.y, -aC.x * sy + aC.z * cy) * s;
   vec3 c = iPosH.xyz + lc;
   float hy = lc.y / iPosH.w;
-  c.x += swayAt(iPosH.xyz, iRot.y, hy * hy) * iPosH.w;
+  c.x += swayAt(iPosH.xyz, fract(iRot.y), hy * hy) * iPosH.w;
   // Each spray moves a little on its own.
-  float ph = aK.y * 40. + iRot.y * 9.;
+  float ph = aK.y * 40. + fract(iRot.y) * 9.;
   c += vec3(sin(uTime * 1.6 + ph), sin(uTime * 1.1 + ph * 1.7) * .6, cos(uTime * 1.4 + ph)) * .035 * uWind * hy * aC.w * s;
   // World-fixed frame in which the cluster was photographed: lighting stays put as you walk round.
   float a = atan(aC.x, aC.z) + iRot.x;
@@ -152,6 +160,7 @@ void main() {
   vFade = iRot.z * lens(iPosH.xyz);
   vClose = smoothstep(1., 2.9, d);
   vSeed = fract(iRot.y + aK.y * .35);
+  vBloom = floor(iRot.y) / 16.;
   gl_Position = vFade <= 0. || keep < .5 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(vWorld, 1.);
 }`;
 const LEAF_FRAG = /* glsl */ `
@@ -334,7 +343,7 @@ export class Forest {
         g.setAttribute('iRot', rot);
         g.instanceCount = 0;
         const leafColor = new THREE.Color(1, 1, 1);
-        const bloom = { value: new THREE.Vector4(3.1, 1.75, 5.4, 0) };
+        const bloom = { value: def.id === 'sorrow' ? new THREE.Vector4(4.6, 4.5, 3.7, 0) : new THREE.Vector4(3.1, 1.75, 5.4, 0) };
         const uniforms = { ...U, uLeaf: { value: leafColor }, uBloom: bloom, uAlbedo: { value: albedo }, uNormal: { value: normal }, uAspect: { value: (info.radius * 2) / info.height } };
         const far = this.card(g, uniforms, FAR_VERT, FAR_FRAG, FAR_DEPTH);
         this.species.set(def.id, { def, info, far, posH, rot, count: 0, leafColor, bloom, keep: { value: 1 } });
@@ -737,7 +746,7 @@ export class Forest {
       const h = treeHeight(t);
       const y = this.base(t) - 0.025 * h;
       sp.near!.posH.setXYZW(i, t.x, y, t.z, h);
-      sp.near!.rot.setXYZ(i, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st.fade);
+      sp.near!.rot.setXYZ(i, t.rot, seedOf(t), st.fade);
       this.q.setFromEuler(this.e.set(0, t.rot, 0));
       this.m4.compose(this.v.set(t.x, y, t.z), this.q, this.s.set(h, h, h));
       if (st.wood) {
@@ -766,7 +775,7 @@ export class Forest {
       if (sp.count >= CAP) continue;
       const h = treeHeight(t), st = this.solid.get(t);
       sp.posH.setXYZW(sp.count, t.x, this.base(t) - 0.025 * h, t.z, h);
-      sp.rot.setXYZ(sp.count, t.rot, (((t.id * 0.6180339) % 1) + 1) % 1, st?.wood ? st.fade : 0);
+      sp.rot.setXYZ(sp.count, t.rot, seedOf(t), st?.wood ? st.fade : 0);
       if (st) st.far = sp.count;
       if (t.id > 0) this.order.push([t, sp, sp.count]);
       sp.count++;

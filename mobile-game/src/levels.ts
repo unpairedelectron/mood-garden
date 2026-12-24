@@ -1,7 +1,6 @@
 // Settling in. The forest opens a little at a time: some hours lived there, and
 // a few things done, before the next thing can be built. Nothing is ever lost.
 
-import { FRIENDS, PEOPLE } from './cast';
 import type { BuildKind, Save } from './state';
 import type { Deed } from './wishes';
 
@@ -12,7 +11,7 @@ const trees = (s: Save, of: number): Need => ({ text: `Plant ${of} trees`, have:
 const glades = (s: Save, of: number): Need => ({ text: `Hold ${of} glades`, have: s.glades.length, of });
 const finds = (s: Save, of: number): Need => ({ text: of === 1 ? 'Find something hidden in the grass' : `Find ${of} hidden keepsakes`, have: s.finds.length, of });
 const places = (s: Save, of: number): Need => ({ text: of === 1 ? 'Follow a trail out to somewhere new' : `Find ${of} places beyond your forest`, have: s.places.length, of });
-const pals = (s: Save, of: number): Need => ({ text: of === 1 ? 'Make a friend out beyond the forest' : `Make ${of} friends out beyond the forest`, have: PEOPLE.filter((p) => p.far && (s.bonds[p.id] ?? 0) >= FRIENDS).length, of });
+const pages = (s: Save, of: number): Need => ({ text: of === 1 ? 'Find a page left by somebody who lived here before' : `Find ${of} pages left by those who lived here before`, have: s.pages.length, of });
 const wonders = (s: Save, of: number): Need => ({ text: `Come across ${of} hidden wonders`, have: s.secrets.length, of });
 
 /** What must be done to reach each level, and how many of each thing may then be built. */
@@ -24,7 +23,7 @@ export const LEVELS: Level[] = [
   { name: 'Settler', mins: 45, says: 'You can build tables, rain barrels and another fire, and stroke an animal that trusts you. There is a sun hat to wear', opens: ['stroke', 'hat', 'dusk'], caps: { table: 2, barrel: 2, fire: 3, bench: 4, lantern: 9, tent: 2 }, needs: (s) => [done(s, 'sleep', 'Sleep out, or in your cabin, till morning'), glades(s, 2), places(s, 1)] },
   { name: 'Friend of the Wild', mins: 75, says: 'Animals that trust you will walk with you, and you can build a feeding basket', opens: ['follow'], caps: { basket: 1 }, needs: (s) => [finds(s, 3), { text: 'Let an animal get to know you', have: Math.min(2, Math.max(0, ...s.kin.map((k) => k.trust))), of: 2 }] },
   { name: 'Stone Layer', mins: 110, says: 'You can build a stone roundhouse, and wear a crown of flowers', opens: ['crown'], caps: { round: 1, fire: 4, barrel: 4 }, needs: (s) => [glades(s, 4), { text: 'Photograph 5 things for the field guide', have: Object.keys(s.guide).length, of: 5 }, places(s, 4)] },
-  { name: 'Keeper', mins: 160, says: 'A second cabin, a second roundhouse, and more of everything', caps: { cabin: 2, round: 2, bench: 8, lantern: 16, table: 6, basket: 2, tent: 5, mat: 8 }, needs: (s) => [trees(s, 30), { text: 'Hear 5 fireside tunes', have: s.heard.length, of: 5 }, finds(s, 5), pals(s, 1), wonders(s, 4)] },
+  { name: 'Keeper', mins: 160, says: 'A second cabin, a second roundhouse, and more of everything', caps: { cabin: 2, round: 2, bench: 8, lantern: 16, table: 6, basket: 2, tent: 5, mat: 8 }, needs: (s) => [trees(s, 30), { text: 'Hear 5 fireside tunes', have: s.heard.length, of: 5 }, finds(s, 5), pages(s, 1), wonders(s, 4)] },
   { name: 'Heart of the Forest', mins: 240, says: 'Build as much as you like', caps: { cabin: 5, round: 5, fire: 5, barrel: 8, basket: 4 }, needs: (s) => [glades(s, 7), finds(s, 8), places(s, 8), wonders(s, 10)] },
 ];
 /** How many of this may stand at a level; 0 while it is still to come. */

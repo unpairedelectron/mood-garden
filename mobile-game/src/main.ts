@@ -7,7 +7,11 @@ import { CLASH, DYES, DYE_CSS, FACES, HEADS, NECKS, WEAR_NAMES, tidyWear } from 
 import { AudioEngine } from './audio';
 import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
-import { FRIENDS, PEOPLE, PERSON, mayBe, type PersonId } from './cast';
+import { BEFORE, LETTER, PAST, SIGN, WHOSE, doorOpens, pagesRead, type Past } from './before';
+import { PERSON, YOURS, mayBe, type PersonId } from './cast';
+import { GIFTS, LINES, arriving, giftCode, mayLeave, readGift, type Gift, type GiftKind } from './kind';
+import { LIVES, LIVING, next as nextOf } from './lives';
+import { PAIRS, TURNS, bloom, folded, turned, type Pair, type Stop } from './memory';
 import { drawMap, onMap } from './map';
 import { PARCELS, PLACE, PLACES, SECRETS, type Place, type PlaceId, type Secret } from './places';
 import { FINDS, type FindDef } from './finds';
@@ -54,13 +58,13 @@ ui.innerHTML = `
   </header>
   <div class="views" id="views"></div>
   <div class="labels" id="labels" aria-hidden="true"></div>
-  <div class="visit" id="visit"><span id="visitText"></span><button data-emote="wave">Wave</button><button data-emote="love">Love it</button><button id="goHome">Go home</button></div>
+  <div class="visit" id="visit"><span id="visitText"></span><button data-emote="wave">Wave</button><button data-emote="love">Love it</button><button id="leaveBtn">Leave something</button><button id="goHome">Go home</button></div>
   <div class="actions" id="actions"></div>
   <div class="place" id="place"><p id="placeText"></p><div><button class="ghost" id="placeNo">Cancel</button><button class="ghost" id="placeTurn">Turn</button><button class="cta" id="placeYes">Build</button></div></div>
   <div class="needle" id="needle"><i></i><span></span></div>
   <div class="tune" id="tune" role="status"></div>
   <div class="rise" id="rise" role="status"></div>
-  <div class="choose" id="choose" role="dialog" aria-label="Choose who you are"><p>Who will you be?</p><h2 id="whoName"></h2><span id="whoAbout"></span><div class="faces" id="faces">${PEOPLE.map((q) => `<button data-who="${q.id}" aria-label="${q.name}"><img src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><b>${q.name}</b></button>`).join('')}</div><div class="wear" id="wear"></div><div class="row"><button class="ghost" id="wearBtn" aria-expanded="false">Something to wear</button><button class="cta" id="whoYes">Walk as Mira</button></div></div>
+  <div class="choose" id="choose" role="dialog" aria-label="Choose who you are"><p>Who will you be?</p><h2 id="whoName"></h2><span id="whoAbout"></span><div class="faces" id="faces">${YOURS.map((q) => `<button data-who="${q.id}" aria-label="${q.name}"><img src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><b>${q.name}</b></button>`).join('')}</div><div class="wear" id="wear"></div><div class="row"><button class="ghost" id="wearBtn" aria-expanded="false">Something to wear</button><button class="cta" id="whoYes">Walk as Mira</button></div></div>
   <div class="coach" id="coach"></div>
   <div class="caption" id="caption"></div>
   <div class="toast" id="toast"></div>
@@ -129,7 +133,7 @@ function refresh() {
   $('#countLabel').textContent = here.trees.length === 1 ? 'tree' : 'trees';
   const v = world.visiting;
   ui.classList.toggle('is-visiting', !!v);
-  if (v) $('#visitText').textContent = title(v.grove);
+  if (v) $('#visitText').textContent = v.stranger ? 'A stranger’s forest' : title(v.grove);
   const t = today(save, world.grown);
   const step = progress(save, world.grown);
   $('#countPill').style.setProperty('--p', String(step.next?.share ?? 1));
@@ -151,7 +155,7 @@ function caption(t: TreeSave | null) {
     return;
   }
   const def = MOOD_BY_ID[t.mood];
-  el.innerHTML = `<b style="color:${def.css}">${def.name}</b><span>${def.tree} · ${sizeWord(t.growth)} · planted ${since(t.planted)}</span>${t.note ? `<em>“${esc(t.note)}”</em>` : ''}`;
+  el.innerHTML = `<b style="color:${def.css}">${def.name}</b><span>${def.tree} · ${sizeWord(t.growth)} · planted ${since(t.planted)}</span>${bloom(t) > 0 ? '<span>In flower</span>' : ''}${folded(t) ? `<span>${turned(t) ? 'What you told it is ready, when you are' : 'It is keeping what you told it'}</span>` : t.note ? `<em>“${esc(t.note)}”</em>` : ''}${t.back ? `<em class="back">“${esc(t.back)}”</em>` : ''}`;
   el.classList.add('is-on');
 }
 
@@ -192,21 +196,24 @@ function wonder(id: keyof typeof WONDER) {
   if (!world.evening.on) toast(WONDER[id]);
   if (!world.visiting && !save.sky.includes(id)) save.sky.push(id);
 }
+function blend(p: Pair) {
+  announce('Something new grows here', p.name, p.line);
+  audio.found();
+}
 
 // ------------------------------------------------------------- who you are
 let picking: PersonId = 'mira', settled = true;
-/** Those who live further out can be you once they are friends. */
+/** Those from before can be you once you have found their page. */
 function shutFaces() {
-  for (const q of PEOPLE) {
-    const b = ui.querySelector<HTMLElement>(`[data-who="${q.id}"]`)!, no = !mayBe(q.id, save.bonds);
+  for (const q of YOURS) {
+    const b = ui.querySelector<HTMLElement>(`[data-who="${q.id}"]`)!, no = !mayBe(q.id, save.pages);
     b.classList.toggle('is-shut', no);
-    b.setAttribute('aria-label', no ? `${q.name}, met at ${q.far}` : q.name);
+    b.setAttribute('aria-label', no ? 'Someone who lived here before you' : q.name);
   }
 }
 async function pick(id: PersonId) {
-  if (!mayBe(id, save.bonds)) {
-    const q = PERSON[id], n = save.bonds[id] ?? 0;
-    toast(n || save.folk.includes(id) ? `${q.name} lives at ${q.far}. Talk ${FRIENDS - n} more time${FRIENDS - n === 1 ? '' : 's'} and you are friends.` : 'Someone you have not met yet. They live out beyond the forest.', true);
+  if (!mayBe(id, save.pages)) {
+    toast('Someone who lived here before you. Find the page they left, out beyond the forest, and you can walk as them.', true);
     return;
   }
   picking = id;
@@ -259,7 +266,7 @@ function chooser(wear = false) {
   setViews(false);
   ui.classList.add('is-choosing');
   world.choose(true);
-  void pick(save.who || PEOPLE[Math.floor(Math.random() * 4)].id);
+  void pick(save.who || YOURS[Math.floor(Math.random() * 4)].id);
 }
 ui.querySelectorAll<HTMLButtonElement>('[data-who]').forEach((b) => b.addEventListener('click', () => {
   audio.ui('click');
@@ -269,6 +276,7 @@ $('#whoYes').addEventListener('click', () => {
   if (!settled) return;
   const first = !save.who;
   save.who = picking;
+  save.begun ||= Date.now();
   if (!save.nick) save.nick = PERSON[picking].name;
   ui.classList.remove('is-choosing');
   world.choose(false);
@@ -442,7 +450,7 @@ function planted(t: TreeSave) {
   }
   did('plant');
   const more = [`Your ${MOOD_BY_ID[t.mood].tree.toLowerCase()} is up. Give it ${wait(t.growth)}.`, 'There it is. It will be taller when you come back.', 'It has taken. The rest it does by itself.'];
-  toast(more[save.trees.length % 3]);
+  toast(t.mood === 'sorrow' ? `The olive is up. It will flower in about three months${t.note ? ', and what you told it will be waiting then' : ''}.` : more[save.trees.length % 3]);
 }
 /** Something quiet, across the whole picture: a goodnight, or what has grown. */
 let cardIn = 0;
@@ -457,17 +465,187 @@ function card(c: Card | null) {
   }
   el.dataset.kind = c.kind;
   el.style.setProperty('--c', MOOD_BY_ID[c.mood].css);
-  el.innerHTML = `<b>${c.head}</b>${c.words ? `<em>“${esc(c.words)}”</em>` : ''}<p>${c.text}</p><button>${c.kind === 'night' ? 'Stay a little longer' : 'Walk on'}</button>`;
-  el.querySelector('button')!.addEventListener('click', () => {
+  el.innerHTML = `<b>${c.head}</b>${c.words ? `<em>“${esc(c.words)}”</em>` : ''}<p>${c.text}</p>${c.ask ? '<button data-a="read">Read it</button><button data-a="wait">Not yet</button><button data-a="keep" class="quiet">Let it stay folded</button>' : `<button>${c.kind === 'night' ? 'Stay a little longer' : 'Walk on'}</button>`}`;
+  el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => b.addEventListener('click', () => {
     audio.ui('close');
     card(null);
-  });
+    if (!c.ask) return;
+    if (b.dataset.a === 'read') unfold(c.ask);
+    else if (b.dataset.a === 'keep') {
+      c.ask.asked = Date.now() + 9 * 365 * 864e5;
+      toast('Then it stays between you and the tree. You can always walk up to it and ask.');
+    } else toast('It can wait. It will ask again in a week or so.');
+    world.store();
+  }));
   ui.classList.add('is-card');
   el.classList.add('is-on');
-  if (c.kind === 'again') cardIn = window.setTimeout(() => card(null), 26000);
+  if (c.kind === 'again' && !c.ask) cardIn = window.setTimeout(() => card(null), 26000);
+}
+
+// ------------------------------------------------------ what a tree has kept
+const long = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+/** Words left with a sorrow, given back. You can say something to whoever you were then. */
+function unfold(t: TreeSave) {
+  t.read ??= Date.now();
+  audio.rustle();
+  world.store();
+  openSheet(`<div class="kept"><small>${long.format(t.planted)}</small><h2>“${esc(t.note)}”</h2><p class="sheet__sub">${bloom(t) > 0 ? 'This is what the flowers came out of.' : 'It has kept this for you.'}</p>
+    <label>Is there something you would say to yourself, back then?<textarea id="backWords" maxlength="120" rows="2" placeholder="A few words, or none">${esc(t.back ?? '')}</textarea></label></div>
+    <div class="row"><button class="ghost" id="later">Only read it</button><button class="cta" id="keepWords">Leave these too</button></div>`);
+  sheet.querySelector('#later')!.addEventListener('click', closeSheet);
+  sheet.querySelector('#keepWords')!.addEventListener('click', () => {
+    const v = (sheet.querySelector('#backWords') as HTMLTextAreaElement).value.trim().slice(0, 120);
+    if (v) t.back = v;
+    else delete t.back;
+    closeSheet();
+    world.store();
+    if (!v) return;
+    buzz('good');
+    audio.found();
+    toast('You tuck it in beside the first one. They can keep each other company.');
+  });
+}
+
+// ------------------------------------------------- the three who are here now
+function livesSheet() {
+  openSheet(`<h2>Elin, Arthur and Noor</h2><p class="sheet__sub">Each has a story, and tells it a little at a time. There is never more than one part in a day, and nothing is lost by staying away.</p>
+    <ul class="lives">${LIVING.map((id) => { const l = save.lives[id], d = LIVES[id]; return `<li><img src="${import.meta.env.BASE_URL}assets/people/${id}.webp" alt="" /><div><strong>${PERSON[id].name}</strong><span>${d.who}</span><span>${d.where}</span>${nextOf(save, id) ? '<em>Has something to tell you</em>' : l.n >= d.tells.length ? '<em>You know the whole story</em>' : ''}${l.n ? `<ol>${d.tells.slice(0, l.n).map((c) => `<li>${c.name}</li>`).join('')}</ol>` : ''}</div></li>`; }).join('')}</ul>
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+}
+
+// ------------------------------------------------------- who lived here before
+const face = (id: PersonId) => `${import.meta.env.BASE_URL}assets/people/${id}.webp`;
+function pastSheet() {
+  const n = pagesRead(save);
+  openSheet(`<h2>Who lived here before you?</h2>
+    <p class="sheet__sub">${!n ? 'Somebody looked after this place. There are nine lights on the oldest map, and nobody at any of them. They must have left something behind.' : doorOpens(save) ? (save.signed ? 'You know all nine, and there is a line of yours under theirs.' : 'You know all nine. There is a very small door at Grandmother Tree, with their names over it.') : `You know ${['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'][n]} of the nine. Look where the trails end, and among the things you have found.`}</p>
+    <div class="before">${BEFORE.map((p) => { const got = save.pages.includes(p.id); return `<button data-past="${p.id}" class="${got ? '' : 'is-far'}"><img src="${face(p.id)}" alt="" /><strong>${got ? PERSON[p.id].name : '?'}</strong><span>${got ? PERSON[p.id].far : save.places.includes(p.place) ? `Something is lying at ${PLACE[p.place].name.replace(/^The /, 'the ')}` : 'Somewhere you have not been'}</span></button>`; }).join('')}</div>
+    <p class="credit">${save.sent.length} of ${PARCELS.length} things brought to where they belonged${save.skim ? `. Best stone: ${save.skim} skip${save.skim === 1 ? '' : 's'}` : ''}</p>
+    ${save.signed ? `<p class="next"><strong>Your line in the book</strong><span>“${SIGN[save.signed - 1]}”</span></p>` : ''}
+    <div class="row"><button class="ghost" id="back">Back</button></div>`);
+  sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-past]').forEach((b) => b.addEventListener('click', () => {
+    const p = PAST[b.dataset.past!];
+    audio.ui('click');
+    if (save.pages.includes(p.id)) page(p, 'again', true);
+    else if (save.places.includes(p.place)) toast('Look for an old stump with a notebook on it. There is a small light over it.', true);
+    else mapSheet(p.place);
+  }));
+}
+/** A page somebody left, and everything else that is known about them. */
+function page(p: Past | null, how: 'new' | 'again' | 'after' | 'door', back = false) {
+  if (!p) return bookSheet();
+  const q = PERSON[p.id], after = PARCELS.some((x) => x.to === p.id && save.sent.includes(x.from)), n = pagesRead(save), things = (Object.keys(WHOSE) as (keyof typeof WHOSE)[]).filter((s) => save.secrets.includes(s) && WHOSE[s]!.includes(q.name));
+  const late = `<h3>${how === 'after' ? 'There was a letter waiting here' : 'What became of them'}</h3><p class="page-text">“${p.after}”</p>`;
+  const first = `<p class="page-text">“${p.page}”</p>`;
+  openSheet(`<div class="past"><img src="${face(p.id)}" alt="" /><div><small>${how === 'new' ? `Page ${n} of ${BEFORE.length}` : PLACE[p.place].name}</small><h2>${q.name}</h2></div></div>
+    ${how === 'after' ? late + first : first + (after ? late : `<p class="next"><strong>${p.asks}</strong><span>It does not say. Somebody left a thing with ${q.name}’s name on it. If it came here, perhaps there would be an answer.</span></p>`)}
+    ${save.finds.includes(p.left) ? `<p class="next"><strong>${FINDS.find((f) => f.id === p.left)!.name}</strong><span>${p.why}.</span></p>` : ''}
+    ${things.map((s) => `<p class="next"><strong>${SECRETS.find((x) => x.id === s)!.name}</strong><span>${WHOSE[s]}</span></p>`).join('')}
+    <div class="row">${back ? '<button class="ghost" id="back">Back</button>' : `<button class="ghost" id="back">All nine</button><button class="cta" id="shut">Close the notebook</button>`}</div>`);
+  sheet.querySelector('#back')!.addEventListener('click', pastSheet);
+  sheet.querySelector('#shut')?.addEventListener('click', () => {
+    closeSheet();
+    if (how === 'new' && n === BEFORE.length) toast('That was the ninth. Somewhere, very quietly, a small lock turns.');
+    else if (how === 'new') toast(`${q.name} is in your journal now, and you can walk as them if you like.`);
+  });
+}
+function bookSheet() {
+  openSheet(`<div class="kept"><small>Behind the smallest door</small><h2>A very old book</h2>${LETTER.map((l) => `<p class="page-text">${l}</p>`).join('')}</div>
+    <ul class="names">${BEFORE.map((p) => `<li>${PERSON[p.id].name}</li>`).join('')}${save.signed ? `<li class="mine">“${SIGN[save.signed - 1]}”</li>` : ''}</ul>
+    <h3>${save.signed ? 'Change your line' : 'What will you write?'}</h3>
+    <div class="lines">${SIGN.map((l, i) => `<button data-sign="${i + 1}" class="${save.signed === i + 1 ? 'is-on' : ''}">${l}</button>`).join('')}</div>`);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-sign]').forEach((b) => b.addEventListener('click', () => {
+    const first = !save.signed;
+    save.signed = Number(b.dataset.sign);
+    if (first) save.lanterns = Math.min(30, save.lanterns + 9);
+    closeSheet();
+    world.store();
+    audio.found();
+    buzz('good');
+    if (first) announce('Now you live here too', 'Keeper of the fire', 'Nine sky lanterns are waiting for you, one from each of them');
+    else toast('You write it again, a little better this time.');
+  }));
+}
+
+// ------------------------------------------------------------ kind strangers
+const NAMES: Record<GiftKind, string> = { lantern: 'a lantern', bench: 'a bench', line: 'a slip of paper' };
+function leaveSheet() {
+  const v = world.visiting;
+  if (!v) return;
+  const no = mayLeave(save.left, v.uid || shownCode || title(v.grove));
+  if (no) return toast(no, true);
+  openSheet(`<h2>Leave something kind</h2><p class="sheet__sub">It will be here when they wake up. They will not know who it was from.</p>
+    <div class="tiles">${GIFTS.map((g) => `<button data-gift="${g.kind}" class="${g.kind === 'line' ? 'wide' : ''}"><strong>${g.name}</strong><span>${g.about}</span></button>`).join('')}</div>`);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-gift]').forEach((b) => b.addEventListener('click', () => {
+    audio.ui('click');
+    const kind = b.dataset.gift as GiftKind;
+    if (kind !== 'line') return leave(kind, 0);
+    openSheet(`<h2>One gentle line</h2><p class="sheet__sub">Choose the one you would like to find yourself.</p><div class="lines">${LINES.map((l, i) => `<button data-line="${i}">${l}</button>`).join('')}</div>`);
+    sheet.querySelectorAll<HTMLButtonElement>('[data-line]').forEach((q) => q.addEventListener('click', () => leave('line', Number(q.dataset.line))));
+  }));
+}
+function leave(kind: GiftKind, line: number) {
+  const v = world.visiting, to = v?.uid ?? '';
+  closeSheet();
+  const g = v && world.leave(kind, line);
+  if (!g) return;
+  save.left = [...save.left, { ...g, to: to || shownCode || title(v.grove) }].slice(-30);
+  world.store();
+  friends.publish(save);
+  if (to) return toast(`You leave ${NAMES[kind]}. They will find it in the morning.`, true);
+  // Visited by code: it goes back by hand.
+  const code = giftCode(g);
+  openSheet(`<h2>Send it on its way</h2><p class="sheet__sub">You came here by a code, so this needs to be carried back the same way. Send these letters to your friend. When they paste them, ${NAMES[kind]} will be standing where you left it.</p><input id="giftCode" readonly value="${code}" aria-label="Gift code" /><div class="row"><button class="cta" id="copyGift">Copy</button></div><p class="sheet__tip" id="giftMsg" role="status"></p>`);
+  sheet.querySelector('#copyGift')!.addEventListener('click', async () => {
+    const box = sheet.querySelector('#giftCode') as HTMLInputElement;
+    try {
+      await navigator.clipboard.writeText(code);
+      (sheet.querySelector('#giftMsg') as HTMLElement).textContent = 'Copied. Send it to your friend.';
+    } catch {
+      box.select();
+    }
+  });
+}
+$('#leaveBtn').addEventListener('click', () => {
+  audio.ui('open');
+  leaveSheet();
+});
+/** Once each morning: what has come, and what of yours was found. */
+let posted = false;
+function post() {
+  if (posted || !world.active || world.visiting || !save.who || world.evening.on || !friends.post) return;
+  const found = save.left.filter((g) => !g.thanked && friends.thanks.includes(`${friends.uid}:${g.at}`));
+  for (const g of found) g.thanked = true;
+  const come = arriving(friends.sent, friends.uid ?? '', save);
+  if (!found.length && !come.length) return;
+  posted = true;
+  for (const g of come) world.receive({ id: g.id, kind: g.kind, line: g.line, x: g.x, z: g.z, at: g.at });
+  if (come.length) {
+    toast(come.length > 1 ? 'Somebody was here while you were away. In fact, two people were. They left something.' : `Somebody was here while you were away. They left ${NAMES[come[0].kind]}.`);
+    audio.found();
+  }
+  if (found.length) toast(`Somebody found ${NAMES[found[0].kind].replace(/^a /, 'the ')} you left them.`);
+  world.store();
+  friends.publish(save);
+}
+function gift(g: Gift) {
+  const ago = since(g.at);
+  if (g.kind !== 'line') {
+    toast(`There is nobody’s name on it. Somebody left ${NAMES[g.kind]} for you ${ago}, and went on their way.`, true);
+    return;
+  }
+  openSheet(`<div class="kept"><small>Left for you ${ago}</small><h2>“${LINES[g.line]}”</h2><p class="sheet__sub">There is no name on it.</p></div><div class="row"><button class="ghost" id="takeAway">Take it away</button><button class="cta" id="putBack">Put it back</button></div>`);
+  sheet.querySelector('#putBack')!.addEventListener('click', closeSheet);
+  sheet.querySelector('#takeAway')!.addEventListener('click', () => {
+    if (!world.visiting) world.clearGift(g.id);
+    closeSheet();
+  });
 }
 
 function menuSheet() {
+  const waiting = LIVING.filter((id) => nextOf(save, id)).map((id) => PERSON[id].name);
   const life = world.life.creatures;
   const here = life.filter((c) => c.here);
   const next = life.find((c) => !c.here);
@@ -477,7 +655,9 @@ function menuSheet() {
     <div class="stats"><div><b>${save.trees.length}</b>planted</div><div><b>${save.glades.length} of 9</b>glades</div><div><b>${here.length}</b>kinds of life</div></div>
     <div class="tiles">
       <button data-go="land" class="wide"><strong>The map</strong><span>${save.places.length} of ${PLACES.length} places found beyond your forest${save.secrets.length ? `, and ${save.secrets.length} hidden wonder${save.secrets.length === 1 ? '' : 's'}` : ''}</span></button>
-      <button data-go="tour" ${save.trees.length ? '' : 'disabled'}><strong>Memory walk</strong><span>Be led past what you planted, oldest first</span></button>
+      <button data-go="before" class="wide"><strong>Who lived here before you?</strong><span>${pagesRead(save)} of ${BEFORE.length} found${doorOpens(save) && !save.signed ? '. A small door is open' : ''}</span></button>
+      <button data-go="lives" class="wide faced">${LIVING.map((id) => `<img src="${import.meta.env.BASE_URL}assets/people/${id}.webp" alt="" />`).join('')}<span class="col"><strong>Elin, Arthur and Noor</strong><span>${waiting.length ? `${new Intl.ListFormat('en-GB').format(waiting)} ${waiting.length > 1 ? 'have' : 'has'} something to tell you` : `${LIVING.reduce((n, id) => n + save.lives[id].n, 0)} of 30 evenings`}</span></span></button>
+      <button data-go="tour" class="wide" ${save.trees.length ? '' : 'disabled'}><strong>Walk your story</strong><span>From your first tree to today, in the order you lived it</span></button>
       <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
       <button data-go="keeps"><strong>Keepsakes</strong><span>${save.finds.length} of ${FINDS.length} found, ready to use</span></button>
       <button data-go="who"><strong>${save.who ? PERSON[save.who].name : 'You'}</strong><span>Change who you walk as</span></button>
@@ -495,7 +675,7 @@ function menuSheet() {
     ${save.trees.length
       ? `<ul class="journal">${[...save.trees].sort((a, b) => b.planted - a.planted).map((t) => {
           const def = MOOD_BY_ID[t.mood];
-          return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${sizeWord(t.growth)}</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
+          return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${sizeWord(t.growth)}</time>${folded(t) ? `<p class="folded">${turned(t) ? 'Ready to be read, when you are.' : `Folded away until it flowers, around ${fmt.format(t.planted + TURNS * 864e5)}.`} <button class="open" data-open="${t.id}">Read it now</button></p>` : t.note ? `<p>${esc(t.note)}</p>` : ''}${t.back ? `<p class="back">${esc(t.back)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
         }).join('')}</ul>`
       : '<p class="sheet__sub">Nothing planted yet. Close this and tap Plant.</p>'}
 `);
@@ -503,6 +683,8 @@ function menuSheet() {
     b.addEventListener('click', () => {
       audio.ui('click');
       if (b.dataset.go === 'land') mapSheet();
+      else if (b.dataset.go === 'before') pastSheet();
+      else if (b.dataset.go === 'lives') livesSheet();
       else if (b.dataset.go === 'year') yearSheet();
       else if (b.dataset.go === 'map') realmSheet();
       else if (b.dataset.go === 'keeps') keepsakes();
@@ -518,6 +700,7 @@ function menuSheet() {
       }
     }),
   );
+  sheet.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((b) => b.addEventListener('click', () => unfold(save.trees.find((t) => t.id === Number(b.dataset.open))!)));
   sheet.querySelectorAll<HTMLButtonElement>('.link').forEach((b) => {
     let armed = false;
     b.addEventListener('click', () => {
@@ -627,11 +810,10 @@ function mapSheet(at: PlaceId | 'home' | null = null) {
     <h3>Hidden wonders</h3>
     <p class="sheet__sub">${save.secrets.length} of ${SECRETS.length} found. Nobody will point them out to you.</p>
     <ul class="goals wonders">${[...SECRETS].sort((a, b) => Number(save.secrets.includes(b.id)) - Number(save.secrets.includes(a.id))).map((q) => { const got = save.secrets.includes(q.id); return `<li class="${got ? 'is-done' : ''}"><i></i><div><strong>${got ? q.name : 'Something hidden'}</strong><span>${got ? q.about : q.hint}.</span></div></li>`; }).join('')}</ul>
-    <h3>Who lives out there</h3>
-    <ul class="people folk">${PEOPLE.filter((q) => q.far).map((q) => { const n = Math.min(FRIENDS, save.bonds[q.id] ?? 0), met = save.folk.includes(q.id); return `<li><img class="${met ? '' : 'is-far'}" src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><div><strong>${met ? q.name : 'Someone new'}</strong><span>${!met ? 'Not met yet' : n >= FRIENDS ? `A friend. Lives at ${q.far}` : q.far}</span></div><div class="hearts" aria-label="${n} of ${FRIENDS} talks">${[1, 2, 3, 4].map((i) => `<i class="${n >= i ? 'is-on' : ''}"></i>`).join('')}</div></li>`; }).join('')}</ul>
-    <p class="credit">${save.sent.length} of ${PARCELS.length} parcels carried${save.skim ? `. Best stone: ${save.skim} skip${save.skim === 1 ? '' : 's'}` : ''}</p>
+    <button class="ghost wide" id="toPast">Who lived here before you?</button>
     <div class="row"><button class="ghost" id="back">Back</button></div>`);
   sheet.querySelector('#back')!.addEventListener('click', menuSheet);
+  sheet.querySelector('#toPast')!.addEventListener('click', pastSheet);
   const draw = () => drawMap(sheet.querySelector('#mapCv') as HTMLCanvasElement, world.visiting ? { ...save, trees: world.save.trees } : save, { x: world.pos.x, z: world.pos.z, yaw: world.yaw });
   draw();
   sheet.querySelectorAll<HTMLButtonElement>('[data-pin]').forEach((b) => b.addEventListener('click', () => {
@@ -649,7 +831,7 @@ function pinCard() {
   });
   if (!id) return void (box.innerHTML = '');
   const p = id === 'home' ? null : PLACE[id], got = !p || save.places.includes(p.id), d = Math.hypot((p?.x ?? 0) - world.pos.x, (p?.z ?? 4) - world.pos.z), here = got && d < (p ? p.r + 6 : 40), mins = Math.max(1, Math.round(d / 1.25 / 60)), led = world.beyond.goal === id;
-  box.innerHTML = `<div class="pin"><strong>${!p ? homeName() : got ? p.name : 'Not found yet'}</strong><span>${here ? 'You are here.' : `About ${mins} minute${mins === 1 ? '' : 's'} on foot.`}${p && got ? ` ${p.todo}.` : p ? ' Somebody lives there.' : ''}</span>${here ? '' : `<div class="row"><button class="ghost" id="pinWay">${led ? 'Stop leading me' : 'Show me the way'}</button>${got ? `<button class="cta" id="pinGo">${p ? 'Be there' : world.visiting ? 'Go back there' : 'Go home'}</button>` : ''}</div>`}</div>`;
+  box.innerHTML = `<div class="pin"><strong>${!p ? homeName() : got ? p.name : 'Not found yet'}</strong><span>${here ? 'You are here.' : `About ${mins} minute${mins === 1 ? '' : 's'} on foot.`}${p && got ? ` ${p.todo}.` : p ? ' Somebody lived there once.' : ''}</span>${here ? '' : `<div class="row"><button class="ghost" id="pinWay">${led ? 'Stop leading me' : 'Show me the way'}</button>${got ? `<button class="cta" id="pinGo">${p ? 'Be there' : world.visiting ? 'Go back there' : 'Go home'}</button>` : ''}</div>`}</div>`;
   box.querySelector('#pinWay')?.addEventListener('click', () => {
     audio.ui('click');
     world.beyond.goal = led ? null : id;
@@ -685,7 +867,12 @@ function buildSheet() {
     <p class="sheet__sub">Huts and camp can stand on any glade you hold. The longer you live here, the more you can make.</p>
     <div class="shop">${world.shop().map((b) => `<button data-kind="${b.kind}" ${b.locked || b.full ? 'disabled' : ''}><strong>${b.name}</strong><span>${b.about}</span><small>${b.locked ? `Opens at level ${b.opens + 1}, ${LEVELS[b.opens].name}` : b.full ? `${b.have} built${b.opens < save.level + 1 && save.level < LEVELS.length - 1 ? ', more later' : ''}` : `${b.have} of ${b.max} built`}</small></button>`).join('')}</div>
     ${levelCard()}
-    ${mine.length ? `<h3>Standing now</h3><ul class="journal builds">${mine.map((b) => `<li><i></i><div><strong>${BUILD_BY_KIND[b.kind].name}</strong><button class="link" data-id="${b.id}">Take down</button></div></li>`).join('')}</ul>` : ''}`);
+    ${mine.length ? `<h3>Standing now</h3><ul class="journal builds">${mine.map((b) => `<li><i></i><div><strong>${BUILD_BY_KIND[b.kind].name}</strong><button class="link" data-id="${b.id}">Take down</button></div></li>`).join('')}</ul>` : ''}
+    ${save.gifts.length ? `<h3>Left by strangers</h3><ul class="journal builds">${save.gifts.map((g) => `<li><i></i><div><strong>${NAMES[g.kind].replace(/^a (.)/, (_m, c: string) => c.toUpperCase())}</strong><time>${since(g.at)}</time>${g.kind === 'line' && g.seen ? `<p>${LINES[g.line]}</p>` : ''}<button class="open" data-gone="${esc(g.id)}">Take away</button></div></li>`).join('')}</ul>` : ''}`);
+  sheet.querySelectorAll<HTMLButtonElement>('[data-gone]').forEach((b) => b.addEventListener('click', () => {
+    world.clearGift(b.dataset.gone!);
+    buildSheet();
+  }));
   sheet.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
     b.addEventListener('click', () => {
       audio.ui('click');
@@ -725,13 +912,15 @@ function friendsSheet() {
     <div id="liveBox" ${friends.live ? '' : 'hidden'}>
       <div class="set"><span>Let friends visit</span><div class="seg" id="openSeg"><button data-v="1" class="${save.open ? 'is-on' : ''}">Open</button><button data-v="0" class="${save.open ? '' : 'is-on'}">Closed</button></div><small>When open, people you have shared this page with can walk in your forest.</small></div>
       <button class="ghost" id="invite" hidden>Invite people to this page</button>
+      <button class="cta" id="wander">Wander into a stranger’s forest</button>
+      <p class="sheet__sub">Leave a lantern, a bench or one gentle line there. Nobody can type anything, and a gift never says who it is from.${save.left.some((g) => g.thanked) ? ` ${save.left.filter((g) => g.thanked).length} of the things you left have been found.` : ''}</p>
       <h3>Open forests</h3>
       <ul class="people" id="people"></ul>
     </div>
     <h3>Forest code</h3>
-    <p class="sheet__sub">Send your code to a friend. They paste it here and walk through a copy of your forest, even while you are away.</p>
+    <p class="sheet__sub">Send your code to a friend. They paste it here, walk through a copy of your forest, and can leave you something kind. If they send you a gift code, paste it here too.</p>
     <button class="cta" id="copy">Copy my forest code</button>
-    <div class="paste"><input id="code" placeholder="Paste a friend’s code" autocomplete="off" autocapitalize="off" spellcheck="false" /><button class="ghost" id="go">Visit</button></div>
+    <div class="paste"><input id="code" placeholder="Paste a forest or gift code" autocomplete="off" autocapitalize="off" spellcheck="false" /><button class="ghost" id="go">Open</button></div>
     <p class="sheet__tip" id="codeMsg" role="status"></p>`);
   sheetIs = 'friends';
   fillPeople();
@@ -763,6 +952,15 @@ function friendsSheet() {
     }
   });
   sheet.querySelector('#go')!.addEventListener('click', () => {
+    const k = readGift(code.value);
+    if (k) {
+      if (save.had.includes(k.id)) return void (msg.textContent = 'That one is standing in your forest already.');
+      if (world.visiting) return void (msg.textContent = 'Go home first, and paste it there.');
+      closeSheet();
+      world.receive(k);
+      toast(`Somebody has left you ${NAMES[k.kind]}. The needle shows where.`, true);
+      return;
+    }
     const g = decodeGrove(code.value);
     if (!g) {
       msg.textContent = 'That code is not complete. Ask your friend to copy it again.';
@@ -771,6 +969,7 @@ function friendsSheet() {
     keep();
     visit(g, '');
   });
+  sheet.querySelector('#wander')!.addEventListener('click', wander);
   const inv = sheet.querySelector('#invite') as HTMLButtonElement;
   void host()?.use?.('ui').then(async (u) => {
     let open = false;
@@ -788,15 +987,22 @@ function fillPeople() {
   box.innerHTML = html;
   box.querySelectorAll<HTMLButtonElement>('[data-visit]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.visit!, f = friends.friends.find((q) => q.peer === id), g = f?.grove ?? friends.saved.find((q) => 'saved:' + q.id === id)?.grove;
-    if (g) visit(g, f ? f.peer : '');
+    if (g) visit(g, f ? f.peer : '', id.startsWith('saved:') ? id.slice(6) : '');
   }));
   box.querySelectorAll<HTMLButtonElement>('[data-mute]').forEach((b) => b.addEventListener('click', () => friends.mute(b.dataset.mute!)));
 }
 let shownCode = '';
-function visit(g: Grove, peer: string) {
+function visit(g: Grove, peer: string, uid = '', stranger = false) {
   closeSheet();
-  shownCode = friends.friends.find((f) => f.peer === peer)?.code ?? '';
-  void world.visit({ grove: g, peer }).then(() => toast(`Welcome to ${title(g)}.`, true));
+  const f = friends.friends.find((q) => q.peer === peer);
+  shownCode = f?.code ?? '';
+  void world.visit({ grove: g, peer, uid: uid || f?.uid || '', stranger }).then(() => toast(stranger ? 'Somebody’s forest. Walk as long as you like. If you want to, leave them something.' : `Welcome to ${title(g)}.`, true));
+}
+/** Any open forest but your own; one you have not left anything in lately, if there is one. */
+function wander() {
+  const all = friends.saved.filter((q) => q.grove.trees.length), fresh = all.filter((q) => !mayLeave(save.left, q.id)), from = fresh.length ? fresh : all, q = from[Math.floor(Math.random() * from.length)];
+  if (!q) return toast('No forest is open to strangers just now. Open yours, and be the first.', true);
+  visit(q.grove, '', q.id, true);
 }
 $('#goHome').addEventListener('click', () => {
   audio.ui('close');
@@ -874,6 +1080,8 @@ function yearSheet() {
     <h2>Your year</h2>
     <p class="sheet__sub">${save.log.length ? `${save.log.length} feeling${save.log.length > 1 ? 's' : ''} named, on ${days} day${days > 1 ? 's' : ''}. Trees you let go still count here.` : 'Plant what you feel and it will gather here, month by month.'}</p>
     <div class="year">${rows.map((r) => `<div><span>${r.name}</span><p aria-label="${r.n} feelings">${r.counts.map((c, i) => (c ? `<i style="flex-grow:${c};background:${MOODS[i].css}"></i>` : '')).join('')}<u style="flex-grow:${max - r.n}"></u></p><b>${r.n || ''}</b></div>`).join('')}</div>
+    <h3>Places your feelings made</h3>
+    <p class="sheet__sub">${(() => { const l = PAIRS.filter((p) => save.met.includes(`pair-${p.of.join('-')}`)); return l.length ? `${l.length} of ${PAIRS.length}: ${l.map((p) => p.name).join(', ')}.` : 'Plant two different feelings near each other, let them grow, and stand between them.'; })()}</p>
     <div class="legend">${all.map(({ m, n }) => `<span><i style="background:${m.css}"></i>${m.name} ${n}</span>`).join('')}</div>
     <div class="row"><button class="ghost" id="back">Back</button></div>`);
   sheet.querySelector('#back')!.addEventListener('click', menuSheet);
@@ -1155,9 +1363,12 @@ function stopBreath(done: boolean) {
 }
 $('#breathStop').addEventListener('click', () => stopBreath(false));
 
-function tour(step: { i: number; n: number; tree: TreeSave } | null) {
+function tour(step: ({ i: number; n: number } & Stop) | null) {
   ui.classList.toggle('is-tour', !!step);
-  if (step) $('#tourText').textContent = `Memory walk · ${step.i + 1} of ${step.n}`;
+  $('#rise').classList.remove('is-on');
+  if (!step) return;
+  $('#tourText').textContent = `${step.i + 1} of ${step.n}`;
+  if (step.head) announce(step.i ? 'And then' : 'It begins', step.head, step.line);
 }
 $('#tourStop').addEventListener('click', () => world.stopTour());
 
@@ -1198,8 +1409,10 @@ $('#tourStop').addEventListener('click', () => world.stopTour());
 }
 
 // -------------------------------------------------------------------- boot
+let begunAt = -1e9;
 const friends = new Friends();
 friends.change = () => {
+  if (performance.now() - begunAt < 90000) post();
   const dot = $('#friendDot');
   dot.hidden = !friends.friends.length;
   dot.textContent = String(friends.friends.length);
@@ -1222,8 +1435,12 @@ friends.emote = (f, kind) => {
   world.flare(f.peer);
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
-const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, page, unfold, blend, gift, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
 world.evening.onCard = card;
+world.onWake = () => {
+  posted = false;
+  post();
+};
 world.evening.onHint = (t) => {
   hint = t;
   refresh();
@@ -1290,6 +1507,9 @@ $('#begin').addEventListener('click', () => {
   const shown = world.evening.back(away.was, away.hours);
   if (matured > 0 && !shown) window.setTimeout(() => toast(matured === 1 ? 'A tree reached full size while you were away.' : `${matured} trees reached full size while you were away.`), 1200);
   pendingArrivals.forEach((id) => toast(ARRIVED[id]));
+  begunAt = performance.now();
+  window.setTimeout(post, 7000);
+  world.gone = away.hours;
   void friends.start();
   if (!save.who) chooser();
   else if (world.evening.on) world.evening.start();

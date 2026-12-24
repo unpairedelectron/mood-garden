@@ -4,6 +4,7 @@
 
 import { BUILDS } from './builds';
 import { isPerson, type PersonId } from './cast';
+import { pack, unpack, type Sent } from './kind';
 import { MOODS } from './moods';
 import { GLADES } from './realm';
 import { freshSave, type BuildSave, type Save, type TreeSave } from './state';
@@ -118,7 +119,7 @@ interface Ui { share(o: { at: HTMLElement; change(s: { open?: boolean } | null):
 export interface Host { use(n: 'room'): Promise<Room | null>; use(n: 'db'): Promise<Db | null>; use(n: 'ui'): Promise<Ui | null>; use(n: 'user'): Promise<{ id(): Promise<string | null> } | null>; use(n: 'downloads'): Promise<{ save(o: { filename: string; data: Blob }): Promise<unknown> } | null> }
 export const host = () => (window as unknown as { claude?: Host }).claude;
 
-export interface Friend { peer: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; emote: [string, number] | null; who: PersonId | ''; /** What they wear, and how they sit: kind, height of the seat, which way. */ wear: string; pose: [number, number, number] }
+export interface Friend { peer: string; /** Their own page, if it is known. */ uid: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; emote: [string, number] | null; who: PersonId | ''; /** What they wear, and how they sit: kind, height of the seat, which way. */ wear: string; pose: [number, number, number] }
 export interface Saved { id: string; grove: Grove }
 const num = (v: unknown, lim: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
 
@@ -126,6 +127,9 @@ export class Friends {
   friends: Friend[] = [];
   saved: Saved[] = [];
   me = '';
+  /** Everything lying on other people's pages, and which of yours have been found. */
+  sent: Sent[] = [];
+  thanks: string[] = [];
   /** Live rooms exist here and this viewer is in one. */
   live = false;
   change: () => void = () => {};
@@ -134,12 +138,12 @@ export class Friends {
   emote: (f: Friend, kind: string) => void = () => {};
   private room: Room | null = null;
   private db: Db | null = null;
-  private uid: string | null = null;
+  uid: string | null = null;
   private muted = new Set<string>();
   private seen = new Map<string, number>();
   private cache = new Map<string, { code: string; grove: Grove | null }>();
   private lastSaved = '';
-  private sent = '';
+  private told = '';
   private wait = 0;
 
   async start() {
@@ -148,7 +152,7 @@ export class Friends {
     void c.use('room').then((r) => {
       if (!r) return;
       this.room = r;
-      this.lastSaved = this.sent = '';
+      this.lastSaved = this.told = '';
       this.ready();
       r.onPeers(({ peers }) => this.read(peers), () => {
         this.live = false;
@@ -164,7 +168,10 @@ export class Friends {
       this.ready();
     }
     db?.collection('groves').onSnapshot((s) => {
-      this.saved = s.docs.filter((d) => d.id !== this.uid).slice(0, 40).flatMap((d) => {
+      const others = s.docs.filter((d) => d.id !== this.uid);
+      this.sent = others.slice(0, 400).flatMap((d) => unpack(d.id, d.data().g));
+      this.thanks = this.uid ? others.slice(0, 400).flatMap((d) => { const k = d.data().k; return Array.isArray(k) ? k.filter((q): q is string => typeof q === 'string' && q.startsWith(`${this.uid}:`)).slice(0, 60) : []; }) : [];
+      this.saved = others.filter((d) => typeof d.data().f === 'string').slice(0, 60).flatMap((d) => {
         const grove = decodeGrove(d.data().f);
         return grove ? [{ id: d.id, grove }] : [];
       });
@@ -180,7 +187,7 @@ export class Friends {
       let hit = this.cache.get(p.peer);
       if (!hit || hit.code !== code) this.cache.set(p.peer, (hit = { code, grove: code ? decodeGrove(code) : null }));
       const e = Array.isArray(q.e) && typeof q.e[0] === 'string' && typeof q.e[1] === 'number' ? ([q.e[0], q.e[1]] as [string, number]) : null;
-      const f: Friend = { peer: p.peer, name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 215), z: num(q.z, 215), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
+      const f: Friend = { peer: p.peer, uid: p.by && this.saved.some((s) => s.id === p.by) ? p.by : '', name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 215), z: num(q.z, 215), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
       if (e) {
         const was = this.seen.get(p.peer);
         this.seen.set(p.peer, e[1]);
@@ -208,22 +215,28 @@ export class Friends {
     const here = home.open || at;
     const s = here ? { n: clean(home.nick, 16) || 'A friend', at: at || null, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, c: home.who || null, w: wearCode(home.wear), s: this.pose } : { n: null, c: null, w: null, s: null, at: null, x: null, z: null, f: null };
     const key = JSON.stringify(s);
-    if (key === this.sent) return;
-    this.sent = key;
+    if (key === this.told) return;
+    this.told = key;
     void this.room.presence(s).catch(() => {});
+  }
+  /** There are pages here to leave something on. */
+  get post() {
+    return !!this.db && !!this.uid;
   }
   /** Offer the current state of your forest (or withdraw it). */
   publish(home: Save) {
-    const code = home.open ? encodeGrove(home) : '';
-    if (code === this.lastSaved) return;
-    const first = !this.lastSaved;
-    this.lastSaved = code;
-    this.sent = '';
+    const code = home.open ? encodeGrove(home) : '', now = Date.now();
+    // What you left for others, and which gifts reached you. Never a name.
+    const g = pack(home.left.filter((q) => q.to && now - q.at < 60 * 864e5)), k = home.had.filter((q) => !q.startsWith('code:')).slice(-40), key = code + JSON.stringify([g, k]);
+    if (key === this.lastSaved) return;
+    const first = !this.lastSaved, any = !!code || g.length > 0 || k.length > 0;
+    this.lastSaved = key;
+    this.told = '';
     void this.room?.presence({ f: code || null }).catch(() => {});
     if (!this.db || !this.uid) return;
     const doc = this.db.doc(`groves/${this.uid}`);
     // People who may not write here still have the live room and the code.
-    if (code) void doc.set({ f: code, t: Date.now() }).catch(() => {});
+    if (any) void doc.set({ ...(code ? { f: code } : {}), ...(g.length ? { g } : {}), ...(k.length ? { k } : {}), t: now }).catch(() => {});
     else if (!first) void doc.delete().catch(() => {});
   }
 }

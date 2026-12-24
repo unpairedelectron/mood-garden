@@ -21,14 +21,26 @@ Plant how you feel, and let it grow into a forest you can walk through.
 Joy becomes a golden oak. Calm becomes a wide shade tree. Sorrow becomes an old olive, and has its place too.
 Kneel, open the earth with your hands, lay the seed and cover it. Every tree keeps the words you planted it with, and grows in real days, taller than you by tomorrow, while you are away.
 
+A FOREST THAT REMEMBERS
+A sorrow planted in March comes into flower in June, and gives your own words back when you are ready. Joy beside sorrow
+makes a different place from joy beside calm: other light, other birds, other music. After a year, walk through it from
+the first tree to today.
+
+THREE PEOPLE WITH TIME FOR YOU
+Elin keeps the fire. Arthur is in no hurry, for the first time in years. Noor is up before the birds. Each has a story to tell, a
+little each day for a month, and they notice what you plant.
+
+WHO LIVED HERE BEFORE YOU?
+Nine people did. They left notebooks, an old clock, a ship in a bottle, and things they never delivered. Find out who they were.
+
 WALK AS SOMEONE
-Choose from twelve people, each with a name and an unhurried face. Nine more can join them as you make friends. Walk behind them, or see through their eyes.
+Choose from nine people, each with a name. Nine more can join them as you find their pages. Walk behind them, or see through their eyes.
 Put on headphones, a shawl, a scarf or a flower crown.
 
 FOLLOW A TRAIL
 Your forest is only the beginning. Walk out to a waterfall with something behind it, a farm with a door that is never
-locked, a lake, warm springs, a ring of singing stones. Meet the people who live there, carry a parcel between
-them, and fill in the map as you go. Fifteen wonders are hidden along the way. Nobody will point them out.
+locked, a lake, warm springs, a ring of singing stones. Carry what was never delivered to
+where it belonged, and fill in the map as you go. Fifteen wonders are hidden along the way. Nobody will point them out.
 
 WALK IN IT
 Real trees, stones and ground, scanned from nature. Morning mist, long evening light, rain, three seasons, and
@@ -52,7 +64,7 @@ Rainbows after rain. Shooting stars. Some clear nights, the northern lights. Sen
 
 KEEP IT
 See your forest from above, from the side or from the top. Fill a field guide with your own photographs. Watch
-the whole forest grow again from its first tree. Send a friend a code, and they can walk through it too.
+the whole forest grow again from its first tree. Send a friend a code, and they can walk through it too, and leave you a lantern, a bench or one gentle line.
 
 NOTHING PULLING AT YOU
 No ads, no purchases, no account, no tracking, no streaks to lose. It works without a connection, and what you
