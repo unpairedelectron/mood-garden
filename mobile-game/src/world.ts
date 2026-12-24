@@ -1638,7 +1638,8 @@ export class World {
       this.look.z -= Math.sin(this.seat.face) * 0.3 * close;
     }
     // Walking behind yourself, look a little past your shoulder.
-    const shoulder = this.choosing || this.seat ? 0 : 0.34 * close * (this.home.settings.hand === 'right' ? -1 : 1);
+    // Held sideways, the names fill the right half: stand in the left one.
+    const shoulder = this.choosing ? (this.camera.aspect > 1.3 ? 0.62 : 0) : this.seat ? 0 : 0.34 * close * Math.min(1, Math.max(0.35, this.clip / 3)) * (this.home.settings.hand === 'right' ? -1 : 1);
     this.look.x += Math.cos(this.yaw) * shoulder;
     this.look.z -= Math.sin(this.yaw) * shoulder;
     const cp = Math.cos(this.pitch), dx = Math.sin(this.yaw) * cp, dy = -Math.sin(this.pitch), dz = Math.cos(this.yaw) * cp;
@@ -1650,6 +1651,8 @@ export class World {
       d = Math.min(d, this.clip);
     } else this.clip = Math.max(d, 9);
     cam.position.set(this.look.x + dx * d, this.look.y + dy * d, this.look.z + dz * d);
+    // Pressed up close, rise a little to see over your head.
+    if (this.dist > 2.4 && d < 2.4 && !this.seat && !hut && !this.choosing) cam.position.y += (2.4 - d) * 0.24;
     if (d > 6) {
       // Ride over rising ground and keep looking at the same spot.
       const floor = heightAt(cam.position.x, cam.position.z) + 0.5;

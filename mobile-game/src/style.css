@@ -656,4 +656,6 @@ button { cursor: pointer; }
   .choose h2 { font-size: 34px; }
   .faces { margin: 8px 0 10px; padding: 4px 20px; }
   .faces img { height: 58px; }
+  .faces { mask-image: linear-gradient(90deg, transparent, #000 34px, #000 calc(100% - 34px), transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 34px, #000 calc(100% - 34px), transparent); }
+  .toast { top: calc(var(--safe-t) + 14px); bottom: auto; }
 }

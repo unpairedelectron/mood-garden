@@ -21,6 +21,9 @@ Plant how you feel, and let it grow into a forest you can walk through.
 Joy becomes a golden oak. Calm becomes a wide shade tree. Sorrow becomes an old olive, and has its place too.
 Every tree keeps the words you planted it with, and keeps growing while you are away.
 
+WALK AS SOMEONE
+Choose from twelve people, each with a name and an unhurried face. Walk behind them, or see through their eyes.
+
 WALK IN IT
 Real trees, stones and ground, scanned from nature. Morning mist, long evening light, rain, three seasons, and
 nights full of stars.
@@ -30,8 +33,12 @@ Deer graze where the forest is thick enough. A fox comes out after dusk. Offer a
 they will know you well enough to walk beside you.
 
 MAKE IT HOME
-Build a log cabin, light a fire, sleep until morning. Take the rowing boat out on the pond. Claim new glades
-peacefully, by planting them.
+The longer you stay, the more you can build: a campfire first, then a log cabin of your own. Lie down and sleep until
+morning. Take the rowing boat out on the pond. Claim new glades by planting them, and look in the grass: each one
+hides something you can keep and use.
+
+SIT BY THE FIRE
+Real crackling fire, crickets, and a different tune each time. Some nights others come and sit with you.
 
 LOOK UP
 Rainbows after rain. Shooting stars. Some clear nights, the northern lights. Send paper lanterns into the dark.

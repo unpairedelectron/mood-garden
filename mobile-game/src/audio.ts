@@ -216,7 +216,7 @@ export class AudioEngine {
     const s = ctx.createBufferSource(), g = ctx.createGain(), long = by === 'flute' || by === 'cello', len = Math.min(n[2] / rate, long ? dur + 0.35 : Math.max(dur + 0.8, 1.6));
     s.buffer = v.buf;
     s.playbackRate.value = rate;
-    const loud = vol * { piano: 0.85, harp: 0.8, flute: 0.4, cello: 0.5, marimba: 0.6, uke: 0.75 }[by];
+    const loud = vol * { piano: 0.85, harp: 0.8, flute: 0.4, cello: 0.5, marimba: 0.6, uke: 1.35 }[by];
     g.gain.setValueAtTime(long ? 0 : loud, t);
     if (long) g.gain.linearRampToValueAtTime(loud, t + 0.12);
     g.gain.setTargetAtTime(0, t + len - (long ? 0.35 : 0.5), 0.13);
@@ -470,15 +470,17 @@ export class AudioEngine {
     this.air.gain.setTargetAtTime(w.inside ? 0.6 : 1, t, 0.25);
     const dry = Math.max(0, 1 - w.rain * 2.5), dawn = Math.max(0, 1 - Math.abs(w.hour - 6.5) / 2.5);
     const level = (k: Loop, v: number, s = 0.7) => R[k]?.gain.gain.setTargetAtTime(v, t, s);
-    level('fire', w.fire * 1.5, 0.2);
+    level('fire', w.fire * 2.7, 0.2);
+    // Close to a fire the ear settles on it, and the night steps back.
+    const hush = 1 - w.fire * 0.4;
     R.fire?.pan.pan.setTargetAtTime(w.firePan * 0.6, t, 0.15);
-    level('night', w.day < 0.4 && w.crickets ? (0.4 - w.day) * 0.95 * dry : 0, 2);
+    level('night', w.day < 0.4 && w.crickets ? (0.4 - w.day) * 0.95 * dry * hush : 0, 2);
     level('birds', w.day > 0.4 ? (0.12 + w.trees * 0.3 + dawn * 0.35) * (0.4 + w.birds * 0.6) * dry : 0, 2);
     level('stream', w.water * w.water * 0.42);
     // Gusts arrive in the open air first, then run through the leaves.
     const gust = (0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3)) * w.wind;
     const late = (0.5 + 0.5 * Math.sin((t - 0.8) * 0.23) * Math.sin((t - 0.8) * 0.071 + 1.3)) * w.wind;
-    level('wind', 0.1 + gust * 0.4);
+    level('wind', (0.1 + gust * 0.4) * hush);
     this.wind.gain.gain.setTargetAtTime((0.018 + gust * 0.03) * (R.wind ? 0.4 : 1), t, 0.4);
     this.wind.filter.frequency.setTargetAtTime(300 + gust * 300, t, 0.5);
     this.leaves.gain.gain.setTargetAtTime(w.trees * (0.004 + late * late * 0.022), t, 0.5);

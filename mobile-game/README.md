@@ -5,6 +5,8 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 
 ## How it plays
 
+0. **Choose who you are.** Twelve people to walk as, each with a name. You see them from behind as you walk, or switch to
+   their eyes in Settings. Change any time from the menu.
 1. **Tap Plant** and say how you feel, with a few words if you like. A tree goes in a few paces ahead.
 
    | Feeling | Tree | Through the year |
@@ -36,12 +38,18 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 
 5. **The world keeps moving.** The day drifts from your real time at an hour a minute (or follows your clock),
    weather passes through (clear, breeze, mist, rain), and spring, summer and autumn follow the calendar. There is no snow.
-6. **Look at it from anywhere.** The camera button offers Eyes, Behind, Side, Sky and Top, plus Circle, which
+6. **Look at it from anywhere.** The camera button offers Eyes (walking), Behind, Side, Sky and Top, plus Circle, which
    drifts slowly round. All of them work in photo mode too.
-7. **Build a camp.** Log cabin, campfire and lantern from the start; roundhouse, bench, feeding basket, barrel and
-   table as you claim land. Sleep in a hut till morning, or sit by a fire at night and the animals come close.
+7. **Settle in.** Nine levels, from Newcomer to Heart of the Forest, each needing some time in the forest and a few small
+   deeds (`src/levels.ts`). A lantern can be built at once, a campfire after about four minutes, a cabin after about 25, and
+   the last level takes about four hours. Forests from before levels keep everything they could already build.
+   In a cabin you can lie down and sleep till morning, sit, or play music. By a fire at night, others may come and sit
+   with you and play; there are ten tunes, dealt like a shuffled deck so the next is always different.
 8. **Claim the land.** The forest has nine glades. Grow three trees in one, walk to its cairn and it is yours for
-   good: a flag, room for ten more trees, and more to build. Nobody can take land from anyone.
+   good: a flag, room for ten more trees, and a keepsake hidden in the grass. The camera comes back down to you by itself.
+   Nobody can take land from anyone.
+   The nine keepsakes all do something: a lamp to carry, tea, a spyglass, a clock that sets the hour, a radio, a compass, a
+   seed chest, a ukulele and a rocking chair (`src/finds.ts`).
 9. **Visit friends.** Set your forest to Open and people viewing the same hosted page can walk in it with you and
    wave. Or swap forest codes, which work anywhere. Visitors cannot change anything.
 
@@ -59,7 +67,7 @@ zoom and take a picture. **Your year** shows what you have felt month by month, 
 Settings has text size, reduced movement, left or right stick, look speed, vibration, a battery saver, and backups to a file.
 
 Saves live on the device. Nothing is sent anywhere until you set your forest to Open or copy its code. What is
-shared is tree kinds and places, buildings, glades, forest name and nickname, never the notes on your trees.
+shared is tree kinds and places, buildings, glades, forest name and nickname, and on a live visit who you walk as, never the notes on your trees.
 
 ## The iOS and Android apps
 
@@ -70,7 +78,8 @@ and support pages, and screenshots. `node tools/icons.mjs` makes every icon and 
 ## Tests
 
 `npm test` checks saves, backups, forest codes and daily wishes. `npm run test:flow` plays the game in a phone-sized
-browser with real touches: camera, building, claiming, friends, boat, animals, pictures, film and backups.
+browser with real touches: camera, choosing a person, levels and keepsakes, the fireside, building, claiming, friends, boat, animals, pictures, film
+and backups.
 `npm run build && npm run test:app` runs the built app through Capacitor's own bridge with a pretend phone behind it.
 
 ## Run it
@@ -99,6 +108,11 @@ URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear
   tufts photographed from scanned blades.
 - **Sky** blends five photographs. Sun direction, haze and ambient light are measured from them.
 - **Animals** start from CC0 models by Quaternius and are welded, subdivided, smoothed and repainted at load.
+- **People** are Microsoft Rocketbox avatars. `tools/people.mjs` slims them to about 1 MB each, gives each a calm resting
+  expression and keeps their recorded walks. At run time they blink, breathe, look about and bend knees and elbows to
+  reach seats, oars and strings; skin has its own soft shading (`src/people.ts`).
+- **Sound**: recorded fire, night, birds, stream and wind (`tools/sound.py`), sampled instruments, and tunes composed as
+  they play (`src/tunes.ts`). Rain, footsteps and the ukulele are synthesised.
 - **Finish**: HDR, light shafts, bloom, film grade. Three quality levels; Auto lowers resolution first, then
   detail, if the frame rate drops.
 
@@ -109,7 +123,8 @@ URL switches for testing: `?hour=17.5`, `?season=autumn`, `?weather=rain` (clear
 - Live visits need the hosted copy (Claude artifact), whose page provides the shared room. Elsewhere, only forest
   codes work. They have been tested with two browser pages and a stand-in room, not with real players.
 - Leaves very close to your face dissolve rather than turning blurry.
-- All sound is synthesised, including the birds. Field recordings would be a real improvement.
+- The people are good game characters, not film doubles: no strand hair, no cloth movement, and clothes are part of the body.
+- The sound balance was set by measurement, not by ear.
 - The animals are good at a few metres and simple up close. Small birds and insects are procedural.
 
 ## Source
@@ -120,6 +135,8 @@ src/
 ├── world.ts     # renderer, ground, walking, paths, memory walk, frame loop
 ├── env.ts       # time, weather, seasons, sky, shared lighting for every material
 ├── forest.ts    # trees near and far, undergrowth, grass
+├── people.ts    # bodies, faces, poses, hands; cast.ts lists who they are; company.ts seats them by the fire
+├── levels.ts, finds.ts, tunes.ts
 ├── animals.ts   # deer, stag, fox, songbirds
 ├── wonders.ts   # rainbows, northern lights, shooting stars, sky lanterns
 ├── boat.ts, guide.ts, album.ts, wishes.ts
@@ -152,5 +169,9 @@ dandelion_01, celandine_01, periwinkle_plant, rock_07, rock_moss_set_01, tree_st
 grass_medium_01, grass_medium_02, food_apple_01 and the camp furniture; textures forrest_ground_01, forest_leaves_03, leaves_forest_ground,
 forest_ground_04; skies kloofendal_misty_morning, kloofendal_48d_partly_cloudy, kloofendal_overcast,
 belfast_sunset, qwantani_moon_noon (pure sky versions).
+
+Keepsakes, Poly Haven, CC0. People: Microsoft Rocketbox Avatar Library, © 2020 Microsoft, MIT License (full text in the
+game under Settings, Credits). Instruments: VSCO 2 Community Edition, Versilian Studios, CC0. Fire (ezwa) and summer night
+(Lisa Redfern), public domain; birds (kvgarlic), stream (gluckose) and wind (felix.blume), CC0.
 
 Quaternius, CC0: deer, stag and fox, taken from the npm package `@netforge/asset-library-files`.
