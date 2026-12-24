@@ -1,5 +1,6 @@
 // Save data for the grove.
 
+import { grow } from './growing';
 import { MOOD_BY_ID, type MoodId } from './moods';
 import { isPerson, type PersonId } from './cast';
 import { LEVELS, settled } from './levels';
@@ -19,6 +20,8 @@ export interface TreeSave {
   rot: number;
   /** 0 = just planted, 1 = full grown. */
   growth: number;
+  /** When it was last watered. */
+  drank?: number;
 }
 export type BuildKind = 'cabin' | 'round' | 'fire' | 'lantern' | 'bench' | 'table' | 'barrel' | 'basket' | 'tent' | 'mat';
 export interface BuildSave { id: number; kind: BuildKind; x: number; z: number; rot: number; made: number }
@@ -110,11 +113,13 @@ export interface Save {
   chess: string;
   ribbon: string;
   gnome: string;
+  /** How far the first evening has got (see evening.ts). */
+  eve: number;
+  /** The day your forest last showed you round. */
+  homed: string;
 }
 
 export const KEY = 'moodgarden.grove.v1';
-/** Seconds of play (or away time) for a tree to reach full size. */
-export const GROW_SECONDS = 300;
 export const GARDEN_RADIUS = 74;
 /** Room for trees: each glade beyond the first adds some. */
 export const maxTrees = (s: Save) => 120 + 10 * (s.glades.length - 1);
@@ -138,7 +143,7 @@ export function freshSave(): Save {
     settings: { quality: 'auto', time: 'drift', hemisphere: guessHemisphere(), season: 'auto', music: true, text: 'normal', motion: calmMotion() ? 'calm' : 'full', hand: 'left', look: 'normal', buzz: true, power: 'smooth', ground: 'behind' }, log: [], paths: '',
     builds: [], glades: ['home'], forestName: '', nick: '', open: false, kin: [], day: { key: '', ids: [], done: [] }, lanterns: 1, guide: {}, sky: [],
     who: '', lived: 0, level: 0, ever: [], finds: [], heard: [], seeds: 0, chest: '', tea: 0, wear: { ...BARE }, bonds: {},
-    places: [], secrets: [], folk: [], parcel: '', sent: [], skim: 0, dog: 0, chess: '', ribbon: '', gnome: '',
+    places: [], secrets: [], folk: [], parcel: '', sent: [], skim: 0, dog: 0, chess: '', ribbon: '', gnome: '', eve: 0, homed: '',
   };
 }
 const calmMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -168,7 +173,7 @@ export function tidy(raw: unknown): Save | null {
   const spot = (q: Record<string, unknown>): [number, number] => dry(num(q.x, 0, -GARDEN_RADIUS, GARDEN_RADIUS), num(q.z, 0, -GARDEN_RADIUS, GARDEN_RADIUS), 2);
   const trees = arr(s.trees).filter((t) => typeof t.mood === 'string' && Object.hasOwn(MOOD_BY_ID, t.mood)).slice(0, 200).map((t): TreeSave => {
     const [x, z] = spot(t);
-    return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1) };
+    return { id: uid(t.id), mood: t.mood as MoodId, note: str(t.note, 120), planted: num(t.planted, Date.now(), 0), x, z, rot: num(t.rot, 0), growth: num(t.growth, 1, 0, 1), ...(num(t.drank, 0, 0) ? { drank: num(t.drank, 0, 0) } : {}) };
   });
   const builds = arr(s.builds).filter((b) => BUILD_KINDS.includes(b.kind as BuildKind)).slice(0, 72).map((b): BuildSave => {
     const [x, z] = spot(b);
@@ -198,6 +203,7 @@ export function tidy(raw: unknown): Save | null {
     seeds: Math.floor(num(s.seeds, 0, 0, 20)), chest: str(s.chest, 12), tea: num(s.tea, 0, 0), wear: tidyWear(s.wear), bonds,
     places: words(s.places, 20).filter(isPlace), secrets: words(s.secrets, 30).filter(isSecret), folk: words(s.folk, 30).filter(isPerson), parcel: isPerson(s.parcel) && parcelOf(s.parcel) ? s.parcel : '', sent: words(s.sent, 20).filter((q): q is PersonId => isPerson(q) && !!parcelOf(q)),
     skim: Math.floor(num(s.skim, 0, 0, 99)), dog: Math.floor(num(s.dog, 0, 0, 2)) as 0 | 1 | 2, chess: str(s.chess, 12), ribbon: str(s.ribbon, 12), gnome: str(s.gnome, 12),
+    eve: Math.floor(num(s.eve, isPerson(s.who) || trees.length ? 10 : 0, 0, 10)), homed: str(s.homed, 12),
   };
 }
 
@@ -243,15 +249,16 @@ export function clearSave() {
   }
   mirror(KEY, '');
 }
-/** Trees keep growing while the app is closed (capped at a day). Returns how many matured. */
-export function applyAway(s: Save): number {
-  const away = Math.min(24 * 3600, Math.max(0, (Date.now() - s.lastSeen) / 1000));
+export interface Away { hours: number; grown: number; /** How big each tree was when you left. */ was: Map<number, number> }
+/** Trees keep growing while the app is closed. */
+export function applyAway(s: Save): Away {
+  const away = Math.max(0, (Date.now() - s.lastSeen) / 1000), was = new Map<number, number>();
   let grown = 0;
   for (const t of s.trees) {
-    const before = t.growth;
-    t.growth = Math.min(1, t.growth + away / GROW_SECONDS);
-    if (before < 1 && t.growth >= 1) grown++;
+    was.set(t.id, t.growth);
+    t.growth = grow(t.growth, away);
+    if (was.get(t.id)! < 1 && t.growth >= 1) grown++;
   }
-  return grown;
+  return { hours: away / 3600, grown, was };
 }
 export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();

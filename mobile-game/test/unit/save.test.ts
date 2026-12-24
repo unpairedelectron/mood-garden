@@ -68,7 +68,7 @@ describe('the save', () => {
     s.lastSeen = Date.now() - 864e5 * 3;
     applyAway(s);
     for (const t of s.trees) {
-      expect(t.growth).toBeGreaterThan(0.5);
+      expect(t.growth).toBeGreaterThan(0.3);
       expect(t.growth).toBeLessThanOrEqual(1.25);
     }
   });

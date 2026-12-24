@@ -2,6 +2,7 @@
 // are claimed by growing trees there and lighting their cairn. Nothing you hold
 // can ever be taken.
 
+import { STANDS } from './growing';
 import * as THREE from 'three';
 import { U, natural } from './env';
 import { MOODS } from './moods';
@@ -38,7 +39,7 @@ export function survey(trees: TreeSave[], held: string[]): GladeState[] {
   const n = new Map<string, [number, number]>();
   for (const t of trees) {
     const id = gladeAt(t.x, t.z).id, q = n.get(id) ?? [0, 0];
-    n.set(id, [q[0] + (t.growth >= 0.6 ? 1 : 0), q[1] + 1]);
+    n.set(id, [q[0] + (t.growth >= STANDS ? 1 : 0), q[1] + 1]);
   }
   return GLADES.map((glade) => {
     const [grown, planted] = n.get(glade.id) ?? [0, 0], mine = held.includes(glade.id);

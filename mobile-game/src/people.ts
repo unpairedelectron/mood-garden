@@ -106,6 +106,9 @@ export class Person {
   top = 0.5;
   /** Leaning back in a rocking chair. */
   tilt = 0;
+  /** Bending down over something on the ground, 0 to 1. */
+  stoop = 0;
+  private stooped = 0;
   /** Called as each foot comes down. */
   onStep: (() => void) | null = null;
   /** Held across the lap and played. */
@@ -317,6 +320,8 @@ export class Person {
     this.root.rotation.y = this.heading;
     this.root.updateMatrixWorld(true);
     if (this.bent > 0.01) for (const n of ['Spine', 'Spine1'] as const) if (this.bones[n]) this.bend(this.bones[n], 0, 0.24 * this.bent, 0);
+    this.stooped += (this.stoop - this.stooped) * (dt === 0 ? 1 : Math.min(1, dt * 3));
+    if (this.stooped > 0.01) for (const n of ['Spine', 'Spine1', 'Spine2'] as const) if (this.bones[n]) this.bend(this.bones[n], 0, 0.27 * this.stooped, 0);
     this.neck(dt, soft);
     if (this.pose === 'sleep') this.settle();
     const drop = this.drop + this.bent * 0.2;

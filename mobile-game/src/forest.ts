@@ -226,7 +226,8 @@ export function treeHeight(t: TreeSave): number {
   if (t.growth > 2) return MOOD_BY_ID[t.mood].height * t.growth; // the very old one
   const g = Math.min(1.25, t.growth);
   const k = g < 1 ? 1 - Math.pow(1 - g, 1.6) : g;
-  return MOOD_BY_ID[t.mood].height * (0.07 + 0.93 * k) * (0.88 + ((((t.id * 37) % 100) + 100) % 100) / 100 * 0.24);
+  // The first centimetres are seen up close: it starts from nothing.
+  return MOOD_BY_ID[t.mood].height * (0.006 + 0.064 * THREE.MathUtils.smoothstep(g, 0, 0.1) + 0.93 * k) * (0.88 + ((((t.id * 37) % 100) + 100) % 100) / 100 * 0.24);
 }
 
 /**
@@ -818,7 +819,10 @@ export class Forest {
   obstacles(trees: TreeSave[], p?: THREE.Vector3): [number, number, number][] {
     const by = (x: number, z: number) => x * x + z * z < 1e4 || (p !== undefined && Math.hypot(x - p.x, z - p.z) < 70);
     const o: [number, number, number][] = [];
-    for (const t of [...trees, ...this.wild]) if (by(t.x, t.z)) o.push([t.x, t.z, 0.18 + treeHeight(t) * 0.032]);
+    for (const t of [...trees, ...this.wild]) if (by(t.x, t.z)) {
+      const h = treeHeight(t);
+      o.push([t.x, t.z, Math.min(0.18, h * 0.09) + h * 0.032]);
+    }
     for (const q of this.props) if (by(q.x, q.z) && /rock_07|stump/.test(q.kind) && !this.clear.some(([x, z, r]) => Math.hypot(q.x - x, q.z - z) < r)) o.push([q.x, q.z, q.s * 0.55]);
     return o;
   }

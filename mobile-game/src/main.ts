@@ -11,6 +11,9 @@ import { FRIENDS, PEOPLE, PERSON, mayBe, type PersonId } from './cast';
 import { drawMap, onMap } from './map';
 import { PARCELS, PLACE, PLACES, SECRETS, type Place, type PlaceId, type Secret } from './places';
 import { FINDS, type FindDef } from './finds';
+import type { Card } from './evening';
+import { sizeWord, since, wait } from './growing';
+import type { Stage } from './ritual';
 import { LEVELS, closed, progress } from './levels';
 import { PIECES } from './tunes';
 import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './friends';
@@ -25,7 +28,7 @@ import { dayKey, deed, today, wishText, type Deed } from './wishes';
 await restore(KEY);
 const save = loadSave();
 const isNew = save.trees.length === 0;
-const matured = applyAway(save);
+const away = applyAway(save), matured = away.grown;
 const audio = new AudioEngine();
 const ui = document.getElementById('ui')!;
 const $ = <T extends HTMLElement>(sel: string) => ui.querySelector(sel) as T;
@@ -73,6 +76,13 @@ ui.innerHTML = `
   </div>
   <button class="build" id="buildBtn" aria-label="Build">${icon('build')}</button>
   <button class="plant" id="plantBtn"><i class="leaf"></i><span>Plant</span></button>
+  <div class="rite" id="rite">
+    <div class="rite__head" role="status"><p id="riteText"></p><span id="riteSub"></span><div class="rite__bar"><i id="riteBar"></i></div></div>
+    <div class="rite__seeds" id="riteSeeds">${MOODS.map((m) => `<button data-seed="${m.id}" style="--c:${m.css}">${m.name}</button>`).join('')}</div>
+    <form class="rite__words" id="riteWords"><input id="riteNote" maxlength="120" placeholder="A few words, or none" aria-label="A few words, or none" autocomplete="off" enterkeyhint="done" /><button class="cta">Let it go</button></form>
+    <div class="rite__foot"><button id="riteStop">Not now</button><button id="riteAuto"></button></div>
+  </div>
+  <div class="card" id="card" role="dialog" aria-live="polite"></div>
   <div class="scrim" id="scrim"></div>
   <section class="sheet" id="sheet" role="dialog" aria-modal="true" tabindex="-1"></section>
   <div class="shot" id="shot"></div>
@@ -91,13 +101,14 @@ const queue: string[] = [];
 /** Whatever was waiting its turn, once you are not in the middle of something with someone. */
 function speakNext() {
   if (!queue.length || $('#toast').classList.contains('is-on')) return;
-  if (world.doings?.partner) window.setTimeout(speakNext, 1500);
+  if (world.doings?.partner || world.ritual?.on || world.evening.on) window.setTimeout(speakNext, 1500);
   else toast(queue.shift()!);
 }
 function toast(text: string, now = false) {
   const el = $('#toast');
-  if (!now && el.classList.contains('is-on')) {
+  if (!now && (el.classList.contains('is-on') || world.ritual?.on)) {
     if (queue.length < 5 && !queue.includes(text)) queue.push(text);
+    if (world.ritual?.on) window.setTimeout(speakNext, 1500);
     return;
   }
   el.textContent = text;
@@ -109,7 +120,8 @@ function toast(text: string, now = false) {
   }, 4600);
 }
 
-const COACH = ['Use the stick to walk. Drag to look around. Pinch to rise above the trees.', 'Tap Plant and tell the grove how you feel.', ''];
+let hint = '';
+const COACH = ['Use the stick to walk. Drag to look around. Pinch to rise above the trees.', 'Tap Plant, and kneel down where you are.', ''];
 
 function refresh() {
   const here = world.save;
@@ -124,7 +136,8 @@ function refresh() {
   $('#dots').innerHTML = t.ids.map((d) => `<i class="${t.done.includes(d) ? 'is-on' : ''}"></i>`).join('');
   friends.publish(save);
   const coach = $('#coach');
-  const text = COACH[Math.min(save.tutorial, COACH.length - 1)];
+  ui.classList.toggle('is-eve', world.evening.on);
+  const text = world.evening.on ? hint : COACH[Math.min(save.tutorial, COACH.length - 1)] || hint;
   coach.textContent = text;
   coach.classList.toggle('is-on', !!text && world.active);
 }
@@ -138,8 +151,7 @@ function caption(t: TreeSave | null) {
     return;
   }
   const def = MOOD_BY_ID[t.mood];
-  const stage = t.growth >= 1 ? 'full grown' : t.growth >= 0.6 ? 'nearly grown' : t.growth >= 0.2 ? 'growing' : 'a sapling';
-  el.innerHTML = `<b style="color:${def.css}">${def.name}</b><span>${def.tree} · ${stage} · planted ${fmt.format(t.planted)}</span>${t.note ? `<em>“${esc(t.note)}”</em>` : ''}`;
+  el.innerHTML = `<b style="color:${def.css}">${def.name}</b><span>${def.tree} · ${sizeWord(t.growth)} · planted ${since(t.planted)}</span>${t.note ? `<em>“${esc(t.note)}”</em>` : ''}`;
   el.classList.add('is-on');
 }
 
@@ -158,7 +170,7 @@ const ARRIVED: Record<string, string> = {
 function met(id: string) {
   if (save.met.includes(id)) return;
   save.met.push(id);
-  if (world.active) quietly(ARRIVED[id]);
+  if (world.active && !world.evening.on) quietly(ARRIVED[id]);
   else pendingArrivals.push(id);
 }
 /** News that can wait until you are done with whoever you are with. */
@@ -169,7 +181,7 @@ function quietly(text: string) {
 const pendingArrivals: string[] = [];
 function did(d: Deed) {
   const r = deed(save, d, world.grown);
-  if (r === 'none') return;
+  if (r === 'none' || world.evening.on) return;
   buzz(r === 'all' ? 'good' : 'soft');
   toast(r === 'all' ? 'That was all three for today. A sky lantern is waiting for you.' : `Today: ${wishText(d).toLowerCase()}. Done.`);
   refresh();
@@ -177,7 +189,7 @@ function did(d: Deed) {
 const WONDER = { rainbow: 'Turn your back to the sun. There is a rainbow.', star: 'A shooting star.', aurora: 'Look up. The northern lights are out.' };
 function wonder(id: keyof typeof WONDER) {
   if (id === 'star' && save.sky.includes(id)) return;
-  toast(WONDER[id]);
+  if (!world.evening.on) toast(WONDER[id]);
   if (!world.visiting && !save.sky.includes(id)) save.sky.push(id);
 }
 
@@ -263,7 +275,7 @@ $('#whoYes').addEventListener('click', () => {
   world.store();
   buzz('good');
   refresh();
-  if (first) window.setTimeout(() => toast('Something is hidden in this clearing. Look for a glint in the grass.'), 9000);
+  if (first) world.evening.start();
 });
 
 // ---------------------------------------------- settling in, and keepsakes
@@ -331,7 +343,7 @@ function keepsakes() {
     }).join('')}</div>
     <h3>Fireside tunes</h3>
     <p class="sheet__sub">${save.heard.length ? `${save.heard.length} of ${PIECES.length} heard: ${PIECES.filter((q) => save.heard.includes(q.id)).map((q) => q.name).join(', ')}.` : 'Sit by a fire and listen. Each time it is something different.'}</p>
-    ${save.seeds ? `<p class="next"><strong>${save.seeds} old seed${save.seeds > 1 ? 's' : ''}</strong><span>Your next tree${save.seeds > 1 ? 's' : ''} will start half grown.</span></p>` : ''}
+    ${save.seeds ? `<p class="next"><strong>${save.seeds} old seed${save.seeds > 1 ? 's' : ''}</strong><span>Your next tree${save.seeds > 1 ? 's' : ''} will come up as ${save.seeds > 1 ? 'saplings' : 'a sapling'}.</span></p>` : ''}
     <div class="row"><button class="ghost" id="back">Back</button></div>`);
   sheet.querySelector('#back')!.addEventListener('click', menuSheet);
   sheet.querySelectorAll<HTMLButtonElement>('[data-use]').forEach((b) => b.addEventListener('click', () => use(b.dataset.use as FindId)));
@@ -377,42 +389,82 @@ scrim.addEventListener('click', () => {
   closeSheet();
 });
 
-function plantSheet() {
-  if (save.trees.length >= maxTrees(save)) {
-    toast('Your forest is full. Claim another glade, or let a tree go from the menu.');
+// ------------------------------------------------- planting with your hands
+const SAYS: Partial<Record<Stage, string>> = {
+  open: 'Rub the earth open', seed: 'How do you feel, right now?', cover: 'Push the earth back over it', press: 'Press it down, and hold', water: 'Hold to give it water', rise: '',
+};
+const SPEAK: Record<MoodId, string> = { joy: 'What was good?', calm: 'What is quiet now?', love: 'Who, or what?', hope: 'What are you hoping for?', courage: 'What are you facing?', sorrow: 'What are you missing?' };
+function rite(stage: Stage | null) {
+  ui.classList.toggle('is-rite', !!stage);
+  const R = world.ritual, box = $('#rite');
+  if (!stage) return;
+  box.dataset.stage = stage;
+  const def = R.mood ? MOOD_BY_ID[R.mood] : null;
+  $('#riteText').textContent = stage === 'words' && def ? SPEAK[def.id] : (SAYS[stage] ?? '');
+  $('#riteSub').textContent = stage === 'words' && def ? `${def.name} grows into ${/^[aeiou]/i.test(def.tree) ? 'an' : 'a'} ${def.tree.toLowerCase()}` : '';
+  $('#riteAuto').textContent = stage === 'words' ? 'Another seed' : 'Do it for me';
+  if (stage === 'words') ($('#riteNote') as HTMLInputElement).value = '';
+  else ($('#riteNote') as HTMLInputElement).blur();
+}
+/** The names stand by the seeds; the line under the words fills as you work. */
+function riteFrame() {
+  if (!world.ritual?.on) return;
+  const R = world.ritual;
+  $('#riteBar').style.transform = `scaleX(${R.done.toFixed(3)})`;
+  if (R.stage === 'seed') for (const s of R.spots()) {
+    const b = $(`[data-seed="${s.mood}"]`);
+    b.style.transform = `translate(${(((s.x + 1) / 2) * innerWidth).toFixed(1)}px, ${(((1 - s.y) / 2) * innerHeight).toFixed(1)}px) translate(-50%, -20px)`;
+  }
+}
+$('#riteSeeds').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-seed]');
+  if (b) world.ritual.choose(b.dataset.seed as MoodId);
+});
+$('#riteWords').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const n = $('#riteNote') as HTMLInputElement;
+  n.blur();
+  world.ritual.tell(n.value);
+});
+$('#riteAuto').addEventListener('click', () => {
+  if (world.ritual.stage === 'words') world.ritual.again();
+  else world.ritual.auto = true;
+});
+$('#riteStop').addEventListener('click', () => {
+  audio.ui('close');
+  world.ritual.cancel();
+});
+function planted(t: TreeSave) {
+  if (world.evening.on) {
+    deed(save, 'plant', world.grown);
+    world.evening.grew(t);
     return;
   }
-  let picked: MoodId | null = null;
-  openSheet(`
-    <h2>How do you feel, right now?</h2>
-    <p class="sheet__sub" id="moodSub">${world.freshDay && save.trees.length ? 'Your first tree today gets a head start.' : 'Each feeling grows into its own kind of tree.'}</p>
-    <div class="moods">${MOODS.map((m) => `<button class="mood" data-mood="${m.id}" style="--c:${m.css}"><i></i><span>${m.name}</span><small>${m.tree}</small></button>`).join('')}</div>
-    <input id="note" maxlength="120" placeholder="A few words, if you like" autocomplete="off" />
-    <button class="cta" id="doPlant" disabled>Choose a feeling</button>`);
-  const btn = sheet.querySelector('#doPlant') as HTMLButtonElement;
-  sheet.querySelectorAll<HTMLButtonElement>('.mood').forEach((b) =>
-    b.addEventListener('click', () => {
-      picked = b.dataset.mood as MoodId;
-      const def = MOOD_BY_ID[picked];
-      sheet.querySelectorAll('.mood').forEach((o) => o.classList.toggle('is-on', o === b));
-      (sheet.querySelector('#moodSub') as HTMLElement).textContent = def.feeling;
-      btn.disabled = false;
-      btn.textContent = `Plant a ${def.tree.toLowerCase()}`;
-      btn.style.setProperty('--c', def.css);
-      audio.ui('click');
-      buzz();
-    }),
-  );
-  btn.addEventListener('click', () => {
-    if (!picked) return;
-    const note = (sheet.querySelector('#note') as HTMLInputElement).value;
-    closeSheet();
-    const ok = world.plant(picked, note);
-    if (ok) did('plant');
-    if (ok && save.trees.length === 1) {
-      toast('Planted just ahead of you. It takes about five minutes to grow, and keeps growing while you are away.');
-    }
+  did('plant');
+  const more = [`Your ${MOOD_BY_ID[t.mood].tree.toLowerCase()} is up. Give it ${wait(t.growth)}.`, 'There it is. It will be taller when you come back.', 'It has taken. The rest it does by itself.'];
+  toast(more[save.trees.length % 3]);
+}
+/** Something quiet, across the whole picture: a goodnight, or what has grown. */
+let cardIn = 0;
+function card(c: Card | null) {
+  const el = $('#card');
+  window.clearTimeout(cardIn);
+  if (!c) {
+    el.classList.remove('is-on');
+    ui.classList.remove('is-card');
+    world.dim = 0;
+    return;
+  }
+  el.dataset.kind = c.kind;
+  el.style.setProperty('--c', MOOD_BY_ID[c.mood].css);
+  el.innerHTML = `<b>${c.head}</b>${c.words ? `<em>“${esc(c.words)}”</em>` : ''}<p>${c.text}</p><button>${c.kind === 'night' ? 'Stay a little longer' : 'Walk on'}</button>`;
+  el.querySelector('button')!.addEventListener('click', () => {
+    audio.ui('close');
+    card(null);
   });
+  ui.classList.add('is-card');
+  el.classList.add('is-on');
+  if (c.kind === 'again') cardIn = window.setTimeout(() => card(null), 26000);
 }
 
 function menuSheet() {
@@ -443,7 +495,7 @@ function menuSheet() {
     ${save.trees.length
       ? `<ul class="journal">${[...save.trees].sort((a, b) => b.planted - a.planted).map((t) => {
           const def = MOOD_BY_ID[t.mood];
-          return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${Math.round(t.growth * 100)}%</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
+          return `<li style="--c:${def.css}"><i></i><div><strong>${def.name}</strong><time>${fmt.format(t.planted)} · ${sizeWord(t.growth)}</time>${t.note ? `<p>${esc(t.note)}</p>` : ''}<button class="link" data-id="${t.id}">Let go</button></div></li>`;
         }).join('')}</ul>`
       : '<p class="sheet__sub">Nothing planted yet. Close this and tap Plant.</p>'}
 `);
@@ -1171,6 +1223,12 @@ friends.emote = (f, kind) => {
   toast(kind === 'love' ? `${f.name} loves this forest.` : `${f.name} waves.`, true);
 };
 const world = new World(document.getElementById('scene') as HTMLCanvasElement, save, audio, { toast, change: refresh, caption, met, tour, actions: showActions, view: showView, labels: showLabels, placing, deed: did, film: filmStep, wonder, found, rise: rose, arrive: arrived, secret: wondered, needle, ask: (what, who) => (what === 'breathe' ? breathe() : who && nameSheet(who)), lost: () => ($('#lost').hidden = false) });
+world.evening.onCard = card;
+world.evening.onHint = (t) => {
+  hint = t;
+  refresh();
+};
+world.evening.onChange = () => refresh();
 $('#lostGo').addEventListener('click', () => location.reload());
 let beat = performance.now();
 window.setInterval(() => {
@@ -1201,6 +1259,9 @@ world
     $('#loadText').textContent = label;
   })
   .then(() => {
+    world.ritual.onStage = rite;
+    world.ritual.onFrame = riteFrame;
+    world.ritual.onGrown = planted;
     $('#loadText').textContent = 'Wander. Plant what you feel. Let it grow.';
     ui.querySelector('.splash__bar')!.classList.add('is-done');
     $('#splash').classList.add('is-ready');
@@ -1226,10 +1287,12 @@ $('#begin').addEventListener('click', () => {
   ui.classList.add('is-live');
   world.active = true;
   refresh();
-  if (matured > 0) window.setTimeout(() => toast(matured === 1 ? 'A tree reached full size while you were away.' : `${matured} trees reached full size while you were away.`), 1200);
+  const shown = world.evening.back(away.was, away.hours);
+  if (matured > 0 && !shown) window.setTimeout(() => toast(matured === 1 ? 'A tree reached full size while you were away.' : `${matured} trees reached full size while you were away.`), 1200);
   pendingArrivals.forEach((id) => toast(ARRIVED[id]));
   void friends.start();
   if (!save.who) chooser();
+  else if (world.evening.on) world.evening.start();
 });
 $('#menuBtn').addEventListener('click', () => {
   audio.ui('open');
@@ -1238,7 +1301,7 @@ $('#menuBtn').addEventListener('click', () => {
 $('#plantBtn').addEventListener('click', () => {
   audio.ui('open');
   if (ui.classList.contains('is-out')) mapSheet();
-  else plantSheet();
+  else world.kneel();
 });
 $('#countPill').addEventListener('click', () => {
   if (world.visiting) return;
@@ -1285,6 +1348,8 @@ $('#placeYes').addEventListener('click', () => world.finishBuild(true));
 function back(): boolean {
   if ($('#shot').classList.contains('is-on')) ($('#shotClose') as HTMLButtonElement).click();
   else if (sheet.classList.contains('is-on')) closeSheet();
+  else if ($('#card').classList.contains('is-on')) card(null);
+  else if (world.ritual?.on) world.ritual.cancel();
   else if (ui.classList.contains('is-choosing')) {
     if (!save.who) return false;
     void pick(save.who).then(() => $('#whoYes').click());

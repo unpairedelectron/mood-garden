@@ -19,7 +19,7 @@ safer: the others are also about moods, and similar names can bring complaints.
 Plant how you feel, and let it grow into a forest you can walk through.
 
 Joy becomes a golden oak. Calm becomes a wide shade tree. Sorrow becomes an old olive, and has its place too.
-Every tree keeps the words you planted it with, and keeps growing while you are away.
+Kneel, open the earth with your hands, lay the seed and cover it. Every tree keeps the words you planted it with, and grows in real days, taller than you by tomorrow, while you are away.
 
 WALK AS SOMEONE
 Choose from twelve people, each with a name and an unhurried face. Nine more can join them as you make friends. Walk behind them, or see through their eyes.
@@ -83,5 +83,5 @@ lists relaxation or stress management. The listing makes no health claims; keep 
 
 ## Note for the reviewer
 
-No sign-in is needed. Tap "Step into the clearing", then "Plant". To see more at once: the camera button changes the time of day
-while you frame a picture; the pond, with the boat, is along the path ahead of where you start.
+No sign-in is needed. Tap "Step into the clearing", choose a person, walk to the fire and follow the first evening (about five minutes): sit, answer, tap "Plant something", then "Goodnight". The rest of the game opens after that. Trees grow over real days. To see more at once: the camera button changes the time of day
+while you frame a picture, and Map in the menu shows the pond, with its boat.

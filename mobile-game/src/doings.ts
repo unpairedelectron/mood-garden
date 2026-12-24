@@ -7,6 +7,7 @@ import type { PersonId } from './cast';
 import { natural, U } from './env';
 import type { Person } from './people';
 import { buzz } from './native';
+import { DRINK, STANDS, THIRST, grow } from './growing';
 import type { TreeSave } from './state';
 import { AFTER, ERRANDS, HELLO, MURMURS, THANKS, talkFor, type ErrandKind, type Exchange } from './talk';
 import { heightAt, shore } from './terrain';
@@ -33,7 +34,7 @@ export class Doings {
   readonly group = new THREE.Group();
   readonly lines: Line[] = [];
   /** Who you are talking to, and what you could say. */
-  talk: { p: Person; ex: Exchange | null; ready: boolean } | null = null;
+  talk: { p: Person; ex: Exchange | null; ready: boolean; then?: () => void } | null = null;
   errand: Errand | null = null;
   /** Your hands reach for these while tending or stroking. */
   hands: [THREE.Vector3 | null, THREE.Vector3 | null] | null = null;
@@ -48,7 +49,6 @@ export class Doings {
   private drops: THREE.Points;
   private dropV = new Float32Array(90 * 3);
   private pouring = 0;
-  private watered = new Map<number, number>();
   private helped = new Set<Person>();
   private gust = 0;
   private stroking: { a: Animal; t: number; x: number; z: number } | null = null;
@@ -64,7 +64,7 @@ export class Doings {
     this.halo = halo;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3).fill(-99), 3));
-    this.drops = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xbfd6e6, size: 0.016, transparent: true, opacity: 0.75, depthWrite: false, fog: false }));
+    this.drops = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xbfd6e6, map: halo, size: 0.026, transparent: true, opacity: 0.9, depthWrite: false, fog: false }));
     this.drops.frustumCulled = false;
     this.drops.visible = false;
     this.ring.visible = false;
@@ -177,8 +177,8 @@ export class Doings {
   /** The tree or flowers in front of you. */
   withPlants(): Action[] {
     const o: Action[] = [], t = this.tree();
-    if (t && t.growth < 1 && Date.now() - (this.watered.get(t.id) ?? 0) > 60000) o.push({ id: 'water', label: 'Water it' });
-    else if (t && t.growth >= 0.6) o.push({ id: 'touch', label: 'Rest your hand on it' });
+    if (t && t.growth < 1 && Date.now() - (t.drank ?? 0) > THIRST * 1000) o.push({ id: 'water', label: 'Water it' });
+    else if (t && t.growth >= STANDS) o.push({ id: 'touch', label: 'Rest your hand on it' });
     if (this.w.forest.flowerNear(this.w.save.trees, this.w.pos.x, this.w.pos.z, 1.5)) o.push({ id: 'smell', label: 'Smell the flowers' });
     return o;
   }
@@ -355,6 +355,16 @@ export class Doings {
       w.actionIn = 0;
     });
   }
+  /** A particular conversation with someone, and what follows it. */
+  converse(p: Person, ex: Exchange, then: () => void) {
+    this.talk = { p, ex, ready: false, then };
+    this.say(p, ex.say);
+    this.me?.gesture('listen', 5);
+    this.later(Math.min(3.2, secs(ex.say) * 0.6), () => {
+      if (this.talk) this.talk.ready = true;
+      this.w.actionIn = 0;
+    });
+  }
   private answer(k: 'a' | 'b') {
     const t = this.talk, w = this.w, me = this.me;
     if (!t?.ex || !t.ready || !me) return;
@@ -367,12 +377,14 @@ export class Doings {
       t.p.smile = 0.9;
       this.later(secs(theirs), () => {
         if (Math.random() < 0.5) me.gesture('laugh', 3);
+        const then = t.then;
         this.talk = null;
+        then?.();
         const n = (w.home.bonds[id] = (w.home.bonds[id] ?? 0) + 1);
         if (n === 4) {
           w.home.seeds = Math.min(20, w.home.seeds + 2);
           w.audio.found();
-          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. ${t.p.def.far ? 'They will visit your forest, and you can walk as them too' : 'Your next trees will start half grown'}.`);
+          w.ev.toast(`${t.p.def.name} is a friend now, and gives you two old seeds. ${t.p.def.far ? 'They will visit your forest, and you can walk as them too' : 'Your next trees will come up as saplings'}.`);
         }
         w.store();
         w.actionIn = 0;
@@ -491,7 +503,7 @@ export class Doings {
   private water() {
     const t = this.tree(), me = this.me, w = this.w;
     if (!t) return;
-    this.watered.set(t.id, Date.now());
+    t.drank = Date.now();
     this.face(t.x, t.z);
     w.aside(t);
     const g = new THREE.Group(), can = w.builds.prop('can');
@@ -505,7 +517,7 @@ export class Doings {
     w.audio.pour();
     this.later(1.8, () => w.audio.pour());
     this.later(4, () => {
-      t.growth = Math.min(1, t.growth + 0.1);
+      t.growth = grow(t.growth, DRINK);
       w.refresh();
       w.ev.toast(t.growth >= 1 ? 'That was all it needed.' : pick(['It drinks, and stands a little taller.', 'The earth goes dark and sweet.', 'You can almost hear it.']));
       w.store();
@@ -724,6 +736,11 @@ export class Doings {
     if (this.talk) this.gaze = this.talk.p.head.getWorldPosition(this.gaze ?? new THREE.Vector3());
     else if (this.apple) this.gaze = (this.gaze ?? new THREE.Vector3()).copy(this.apple.a.pos).add(V.set(0, { deer: 1, stag: 1.5, fox: 0.4 }[this.apple.a.kind], 0));
     else if (!this.busy && !this.stroking) this.gaze = null;
+  }
+  /** Water from the can, for as long as you keep pouring. */
+  shower() {
+    this.pouring = 0.85;
+    this.drops.visible = true;
   }
   private sprinkle(dt: number) {
     this.pouring -= dt;

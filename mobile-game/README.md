@@ -7,7 +7,10 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 
 0. **Choose who you are.** Twelve people to walk as, each with a name, and nine more once you have befriended them. You see them from behind as you walk, or switch to
    their eyes in Settings. Change any time from the menu.
-1. **Tap Plant** and say how you feel, with a few words if you like. A tree goes in a few paces ahead.
+0. **The first evening.** You arrive at dusk with a fire between the trees and someone beside it. You sit, talk a little,
+   plant one thing, sit again and say goodnight (`src/evening.ts`). Everything else in the game stays out of sight until then.
+1. **Tap Plant** and kneel. Rub the earth open, choose a seed for how you feel, tell it a few words if you like, push the
+   earth back, press it down and give it water (`src/ritual.ts`). "Do it for me" does the handwork for anyone who would rather watch.
 
    | Feeling | Tree | Through the year |
    | --- | --- | --- |
@@ -18,15 +21,18 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
    | Courage | Tall pine | evergreen |
    | Sorrow | Old olive | keeps most of its leaves |
 
-2. **It grows in about five minutes**, and keeps growing while the game is closed. Your first tree of the day
-   gets a head start.
+2. **It grows in real days**, whether you are there or not: out of the ground in a minute, taller than you in a day, full grown
+   in about a week (`src/growing.ts`). Watering helps it along by six hours, once every five.
+   After a night away the forest shows you round: one tree grows in front of you, with the words you left it. On the
+   seventh, thirtieth and hundredth day, and after a year, it is the one you planted then. Words left with sorrow are never
+   brought up; they are there if you go and look.
 3. **The forest fills itself in.** Ferns, shrubs, flowers and leaf litter gather round each tree. Where you
    walk often, a path wears into the grass.
-4. **Wildlife moves in** when the forest suits it:
+4. **Wildlife moves in** when the forest suits it. A tree counts once it is a young tree, a day and a half old:
 
    | Creature | Arrives when |
    | --- | --- |
-   | Butterflies | two trees are grown, or one that flowers |
+   | Butterflies | two trees stand, or one that flowers |
    | Bees | a jacaranda or old olive is grown |
    | Crickets, fireflies | two and three trees are grown (after dark) |
    | Songbirds | four trees are grown; they scatter if you walk at them |

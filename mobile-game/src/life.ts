@@ -1,6 +1,7 @@
 // Wildlife that moves in on its own as the forest grows. Nothing is placed by
 // the player: each creature has a condition, and arrives once the grove meets it.
 
+import { STANDS } from './growing';
 import * as THREE from 'three';
 import { Animals } from './animals';
 import { U, natural } from './env';
@@ -215,7 +216,7 @@ export class Wildlife {
   /** Re-read the forest: decides which creatures live here now. */
   setForest(trees: TreeSave[], forest: Forest, night: boolean) {
     this.night = night;
-    const grown = trees.filter((t) => t.growth >= 0.6);
+    const grown = trees.filter((t) => t.growth >= STANDS);
     this.stats = {
       grown: grown.length,
       flowering: grown.filter((t) => MOOD_BY_ID[t.mood].flowering).length,

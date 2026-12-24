@@ -15,7 +15,7 @@ export const FINDS: FindDef[] = [
   { id: 'clock', glade: 'north', prop: 'clock', name: 'Mantel clock', about: 'It runs at whatever hour you set, and the sky follows.', use: 'Set the hour', scale: 1, dx: 6, dz: 3 },
   { id: 'radio', glade: 'east', prop: 'boombox', name: 'Field radio', about: 'Picks up one station, and it is a good one. Put it down anywhere.', use: 'Play it here', scale: 0.62, dx: -3, dz: 7 },
   { id: 'compass', glade: 'stones', prop: 'compass', name: 'Brass compass', about: 'It does not point north. It points to whatever is waiting for you.', use: 'Follow the needle', scale: 1.5, dx: 4, dz: -4 },
-  { id: 'chest', glade: 'south', prop: 'chest', name: 'Seed chest', about: 'Old seeds that sprout half grown, and a sky lantern on top. There is always something new in it tomorrow.', use: 'Look inside', scale: 0.8, dx: -5, dz: 4, stays: true },
+  { id: 'chest', glade: 'south', prop: 'chest', name: 'Seed chest', about: 'Old seeds that come up as saplings, and a sky lantern on top. There is always something new in it tomorrow.', use: 'Look inside', scale: 0.8, dx: -5, dz: 4, stays: true },
   { id: 'ukulele', glade: 'hollow', prop: 'ukulele', name: 'Ukulele', about: 'In tune, somehow. Play it by the fire, or anywhere at all.', use: 'Play a song', scale: 1.15, dx: 5, dz: -3 },
   { id: 'rocker', glade: 'west', prop: 'rocker', name: 'Rocking chair', about: 'It faces the sunset. Nobody moves it, because nobody would dare.', use: 'Sit and rock', scale: 1, dx: -4, dz: 3, stays: true },
 ];

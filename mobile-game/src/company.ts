@@ -8,14 +8,14 @@ import type { Friend } from './friends';
 import { BARE, readWear, type Wear } from './wearing';
 import type { Wardrobe } from './wear';
 import { People, Person } from './people';
-import { shore } from './terrain';
+import { heightAt, shore } from './terrain';
 
 /** How a friend sits or lies, as sent over the air. */
 export const POSES = ['stand', 'sit', 'floor', 'sleep', 'sleep'] as const;
 const pickOne = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 export const LOGS = [0, 2.1, -2.1];
 interface Around { floor: (x: number, z: number) => number; blocks: [number, number, number][]; me: THREE.Vector3; cam: THREE.Vector3; night: number }
-interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number; y?: number }
+interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number; y?: number; /** Stays whatever the hour. */ keep?: boolean }
 interface Shown { who: PersonId; p: Person | null; x: number; z: number; v: number; wear: string }
 /** Someone out for a walk in your forest by day. */
 export interface Wanderer { p: Person; x: number; z: number; tx: number; tz: number; state: 'walk' | 'look' | 'go'; t: number; life: number; greeted: boolean; along: boolean; /** Seconds they will stand and give you their time. */ stay: number }
@@ -202,6 +202,26 @@ export class Company {
       this.coming = false;
     }
   }
+  /** Someone who is already there, on their log, and stays until you let them go. */
+  async host(id: PersonId, fire: Live, log: number): Promise<Person> {
+    this.coming = true;
+    try {
+      const p = await this.call(id), k = LOGS[log] + fire.save.rot, x = fire.save.x + Math.sin(k) * 2.2, z = fire.save.z + Math.cos(k) * 2.2;
+      this.part();
+      p.pose = 'sit';
+      p.top = 0.41;
+      p.heading = k + Math.PI;
+      p.root.position.set(x, heightAt(x, z), z);
+      this.group.add(p.root);
+      this.guests.push({ p, fire, log, x, z, stage: 'sit', away: 0, stuck: 0, keep: true });
+      return p;
+    } finally {
+      this.coming = false;
+    }
+  }
+  release() {
+    for (const g of this.guests) g.keep = false;
+  }
   /** Everyone goes home at once (another forest, or a new day). */
   part() {
     for (const g of this.guests.splice(0)) this.group.remove(g.p.root);
@@ -214,7 +234,7 @@ export class Company {
     for (const g of [...this.guests]) {
       const f = g.fire.save, k = LOGS[g.log] + f.rot, sx = f.x + Math.sin(k) * 2.2, sz = f.z + Math.cos(k) * 2.2, p = g.p;
       const far = Math.hypot(f.x - a.me.x, f.z - a.me.z) > 34, day = a.night < 0.25, gone = !fire || !g.fire.root.parent;
-      if (g.stage !== 'go' && (far || day || gone)) {
+      if (g.stage !== 'go' && (gone || (!g.keep && (far || day)))) {
         g.stage = 'go';
         g.away = 0.6 + Math.random();
         p.pose = 'stand';

@@ -623,6 +623,35 @@ export class AudioEngine {
     this.noiseHit(this.sfxBus, t, 0.14, 0.07, 'lowpass', 420, 160, 0.7);
     for (let i = 0; i < 16; i++) this.noiseHit(this.sfxBus, t + 0.08 + Math.random() ** 1.6 * 2.6, 0.012 + Math.random() * 0.02, 0.03 + Math.random() * 0.06, 'bandpass', 1500 + Math.random() * 3800, 1400, 1.6);
   }
+  /** Fingers through loose earth: grit, crumbs and a soft push. */
+  soil(v: number, side = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, out = this.panner(Math.max(-0.5, Math.min(0.5, side * 2)));
+    this.noiseHit(out, t, 0.09 + Math.random() * 0.05, 0.05 + v * 0.05, 'lowpass', 620 + Math.random() * 260, 260, 0.6);
+    for (let i = 0; i < 3 + v * 4; i++) this.noiseHit(out, t + Math.random() * 0.09, 0.008 + Math.random() * 0.018, 0.02 + Math.random() * 0.035, 'bandpass', 1300 + Math.random() * 3400, 1100, 1.8);
+  }
+  /** A seed landing in soft ground. */
+  thud() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.tone(this.sfxBus, 'sine', 170, t, 0.02, 0.16, 0.002, 0.12, { glide: 70 });
+    this.noiseHit(this.sfxBus, t, 0.08, 0.05, 'lowpass', 700, 240, 0.7);
+  }
+  /** A heartbeat in the ground, nearer the longer you hold. */
+  heart(k: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const [d, v] of [[0, 0.24], [0.19, 0.15]]) this.tone(this.sfxBus, 'sine', 62 + k * 8, t + d, 0.05, v * (0.6 + k * 0.5), 0.012, 0.12, { glide: 44 });
+  }
+  /** What it sounds like when it comes up: each feeling has its own chord. */
+  sprout(i: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, c = [[62, 66, 69, 74, 78], [57, 64, 69, 71, 76], [60, 64, 67, 71, 74], [62, 67, 69, 74, 79], [55, 62, 67, 69, 74], [57, 60, 64, 67, 71]][Math.max(0, i) % 6];
+    c.forEach((m, k) => {
+      this.play('harp', this.score, m, t + 0.9 + k * 0.34, 2.6, 0.34) || this.bell(this.reverb, m, t + 0.9 + k * 0.34, 0.07, 3);
+      this.tone(this.reverb, 'sine', 440 * 2 ** ((m - 81) / 12), t + 0.6 + k * 0.2, 2.6, 0.022, 1.2, 2.4);
+    });
+  }
   /** Slow breath of someone asleep. */
   snooze(out: boolean) {
     if (this.ctx) this.noiseHit(this.sfxBus, this.ctx.currentTime, out ? 1.5 : 1.1, out ? 0.012 : 0.007, 'bandpass', out ? 620 : 950, out ? 380 : 1200, 0.7);

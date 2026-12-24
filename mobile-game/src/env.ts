@@ -291,11 +291,21 @@ export class Environment {
   }
   /** Let time run on until this hour. `now` skips straight to it. */
   waitFor(h: number, now = false) {
+    this.pace = 1;
     const left = (h - this.hour + 24) % 24;
     if (now) {
       if (this.settings.time === 'clock') this.shift = (this.shift + left) % 24;
       else this.hour = h;
     } else this.warp = { h, left };
+  }
+  /** How fast the light moves; slower on the first evening. */
+  pace = 1;
+  /** Clear skies, for a while. */
+  fair() {
+    if (this.fixedWeather) return;
+    this.weather = 'clear';
+    this.cloud = this.rain = U.uWet.value = 0;
+    this.left = 900;
   }
   get waiting() {
     return !!this.warp;
@@ -348,7 +358,7 @@ export class Environment {
         this.hour = (n.getHours() + n.getMinutes() / 60 + n.getSeconds() / 3600 + this.shift) % 24;
       } else if (!qs.has('hour')) {
         // One game hour a minute; the night passes a little quicker.
-        this.hour = (this.hour + (dt / 60) * (this.hour > 20.3 || this.hour < 5 ? 1.7 : 1)) % 24;
+        this.hour = (this.hour + (dt / 60) * this.pace * (this.hour > 20.3 || this.hour < 5 ? 1.7 : 1)) % 24;
       }
       if (this.warp) {
         // The sky wheels round to the hour you are waiting for.
