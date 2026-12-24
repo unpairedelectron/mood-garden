@@ -66,7 +66,7 @@ The first release.
 
 ## Images
 
-`screenshots/iphone-6.9` (1320 × 2868), `screenshots/ipad-13` (2064 × 2752), `screenshots/play-phone` (1080 × 1920),
+`screenshots/iphone-6.9` (1320 × 2868), `screenshots/ipad-13` (2064 × 2752), `screenshots/play-phone` (1080 × 1920, eight is the most Google takes),
 `play-icon-512.png`, `play-feature-1024x500.png`. All were rendered by the game itself; captions were added around them.
 
 ## Questions the stores ask
