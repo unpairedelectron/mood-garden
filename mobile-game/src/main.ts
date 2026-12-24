@@ -558,6 +558,9 @@ function pageSheet(id: string, shot?: Shot) {
 }
 
 // --------------------------------------------------------------- the map
+/** The clearing in the middle: yours, or whoever's you are visiting. */
+const homeName = () => esc((world.visiting ? world.save : save).forestName) || (world.visiting ? 'Their forest' : 'Your forest');
+const bearing = (x: number, z: number) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][((Math.round(Math.atan2(x, -z) / (Math.PI / 4)) % 8) + 8) % 8];
 let marked: PlaceId | 'home' | null = null;
 function mapSheet(at: PlaceId | 'home' | null = null) {
   marked = at;
@@ -565,10 +568,10 @@ function mapSheet(at: PlaceId | 'home' | null = null) {
     <h2>The land around</h2>
     <p class="sheet__sub">${save.places.length === PLACES.length ? 'Every place is on the map. The wonders are not.' : save.places.length ? 'Tap a place. Follow any trail to fill in the rest.' : 'Trails lead out of your forest on every side. Tap a question mark to be shown the way.'}</p>
     <div class="map"><canvas id="mapCv" width="1400" height="1400" role="img" aria-label="Map of the land"></canvas>
-      <button data-pin="home" style="left:50%;top:51%" aria-label="Your forest"><span>${esc(save.forestName) || 'Your forest'}</span></button>
-      ${PLACES.map((p) => { const got = save.places.includes(p.id); return `<button data-pin="${p.id}" class="${got ? '' : 'is-new'}" style="left:${onMap(p.x) * 100}%;top:${onMap(p.z) * 100}%" aria-label="${got ? p.name : 'Not found yet'}"><span>${got ? p.name : ''}</span></button>`; }).join('')}
+      <button data-pin="home" style="left:50%;top:51%" aria-label="${homeName()}"><span>${homeName()}</span></button>
+      ${PLACES.map((p) => { const got = save.places.includes(p.id); return `<button data-pin="${p.id}" class="${got ? '' : 'is-new'}" style="left:${onMap(p.x) * 100}%;top:${onMap(p.z) * 100}%" aria-label="${got ? p.name : `Not found yet, to the ${bearing(p.x, p.z)}`}"><span>${got ? p.name : ''}</span></button>`; }).join('')}
     </div>
-    <div id="pinCard"></div>
+    <div id="pinCard" aria-live="polite"></div>
     <h3>Hidden wonders</h3>
     <p class="sheet__sub">${save.secrets.length} of ${SECRETS.length} found. Nobody will point them out to you.</p>
     <ul class="goals wonders">${[...SECRETS].sort((a, b) => Number(save.secrets.includes(b.id)) - Number(save.secrets.includes(a.id))).map((q) => { const got = save.secrets.includes(q.id); return `<li class="${got ? 'is-done' : ''}"><i></i><div><strong>${got ? q.name : 'Something hidden'}</strong><span>${got ? q.about : q.hint}.</span></div></li>`; }).join('')}</ul>
@@ -577,7 +580,7 @@ function mapSheet(at: PlaceId | 'home' | null = null) {
     <p class="credit">${save.sent.length} of ${PARCELS.length} parcels carried${save.skim ? `. Best stone: ${save.skim} skip${save.skim === 1 ? '' : 's'}` : ''}</p>
     <div class="row"><button class="ghost" id="back">Back</button></div>`);
   sheet.querySelector('#back')!.addEventListener('click', menuSheet);
-  const draw = () => drawMap(sheet.querySelector('#mapCv') as HTMLCanvasElement, save, { x: world.pos.x, z: world.pos.z, yaw: world.yaw });
+  const draw = () => drawMap(sheet.querySelector('#mapCv') as HTMLCanvasElement, world.visiting ? { ...save, trees: world.save.trees } : save, { x: world.pos.x, z: world.pos.z, yaw: world.yaw });
   draw();
   sheet.querySelectorAll<HTMLButtonElement>('[data-pin]').forEach((b) => b.addEventListener('click', () => {
     audio.ui('click');
@@ -588,10 +591,13 @@ function mapSheet(at: PlaceId | 'home' | null = null) {
 }
 function pinCard() {
   const box = sheet.querySelector('#pinCard') as HTMLElement, id = marked;
-  sheet.querySelectorAll<HTMLElement>('[data-pin]').forEach((b) => b.classList.toggle('is-on', b.dataset.pin === id));
+  sheet.querySelectorAll<HTMLElement>('[data-pin]').forEach((b) => {
+    b.classList.toggle('is-on', b.dataset.pin === id);
+    b.setAttribute('aria-pressed', String(b.dataset.pin === id));
+  });
   if (!id) return void (box.innerHTML = '');
-  const p = id === 'home' ? null : PLACE[id], got = !p || save.places.includes(p.id), d = Math.hypot((p?.x ?? 0) - world.pos.x, (p?.z ?? 4) - world.pos.z), here = d < (p ? p.r + 6 : 40), mins = Math.max(1, Math.round(d / 1.25 / 60)), led = world.beyond.goal === id;
-  box.innerHTML = `<div class="pin"><strong>${!p ? esc(save.forestName) || 'Your forest' : got ? p.name : 'Not found yet'}</strong><span>${here ? 'You are here.' : `About ${mins} minute${mins === 1 ? '' : 's'} on foot.`}${p && got ? ` ${p.todo}.` : p ? ' Somebody lives there.' : ''}</span>${here ? '' : `<div class="row"><button class="ghost" id="pinWay">${led ? 'Stop leading me' : 'Show me the way'}</button>${got ? `<button class="cta" id="pinGo">${p ? 'Be there' : 'Go home'}</button>` : ''}</div>`}</div>`;
+  const p = id === 'home' ? null : PLACE[id], got = !p || save.places.includes(p.id), d = Math.hypot((p?.x ?? 0) - world.pos.x, (p?.z ?? 4) - world.pos.z), here = got && d < (p ? p.r + 6 : 40), mins = Math.max(1, Math.round(d / 1.25 / 60)), led = world.beyond.goal === id;
+  box.innerHTML = `<div class="pin"><strong>${!p ? homeName() : got ? p.name : 'Not found yet'}</strong><span>${here ? 'You are here.' : `About ${mins} minute${mins === 1 ? '' : 's'} on foot.`}${p && got ? ` ${p.todo}.` : p ? ' Somebody lives there.' : ''}</span>${here ? '' : `<div class="row"><button class="ghost" id="pinWay">${led ? 'Stop leading me' : 'Show me the way'}</button>${got ? `<button class="cta" id="pinGo">${p ? 'Be there' : world.visiting ? 'Go back there' : 'Go home'}</button>` : ''}</div>`}</div>`;
   box.querySelector('#pinWay')?.addEventListener('click', () => {
     audio.ui('click');
     world.beyond.goal = led ? null : id;

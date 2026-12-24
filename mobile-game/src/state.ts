@@ -223,8 +223,8 @@ export function loadSave(): Save {
 }
 /** False once the device refuses to keep the forest, so the player can be told. */
 export let saving = true;
-export function writeSave(s: Save) {
-  s.lastSeen = Date.now();
+export function writeSave(s: Save, seen = Date.now()) {
+  s.lastSeen = seen;
   const text = JSON.stringify(s);
   try {
     localStorage.setItem(KEY, text);

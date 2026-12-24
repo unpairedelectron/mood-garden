@@ -164,4 +164,6 @@ export const ERRANDS: Record<ErrandKind, { ask: string; go: string; one: (n: num
   wood: { ask: 'The evenings are cool. Would you gather some dry sticks with me?', go: 'Gather three dry sticks', one: (n, of) => (n < of ? `Good and dry. ${of - n} to go.` : 'That will keep a fire going.'), back: 'Hand over the sticks', thanks: 'That is tonight taken care of. You are kind.', of: 3 },
   hat: { ask: 'I have lost my hat. The wind took it, somewhere over that way.', go: 'Look for the hat', one: () => 'Here it is, caught in the grass.', back: 'Give back the hat', thanks: 'My hat! It has been further today than I have.', of: 1 },
 };
-export const talkFor = (id: PersonId, heard: number): Exchange | null => TALKS[id][heard] ?? null;
+/** What Walt says instead, once Biscuit is home. */
+const HOME_AGAIN = x('That dog has not left the doorway since you brought him back. I trip over him nine times a day.', 'And you do not mind', 'I count them. Nine is a good day.', 'He looks sorry', 'He has never been sorry in his life. It is what I like about him.');
+export const talkFor = (id: PersonId, heard: number, dog = 0): Exchange | null => (id === 'walt' && heard === 2 && dog === 2 ? HOME_AGAIN : (TALKS[id][heard] ?? null));

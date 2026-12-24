@@ -587,9 +587,14 @@ export class Builds {
     this.fireLight.intensity = reach * this.breath * flick * (2 + night * 10);
     if (f) U.uFire.value.set(f.pos.x, f.pos.y + 0.9, f.pos.z, reach * flick * (0.04 + night * 0.6));
     else U.uFire.value.w = 0;
-    const L = (lamp as Live | null)?.lamp ?? this.carry;
+    let spot = (lamp as Live | null)?.lamp ?? null;
+    for (const q of this.lanterns) {
+      const d = Math.hypot(q.x - p.x, q.z - p.z);
+      if (d < ld) { ld = d; spot = q; }
+    }
+    const L = spot ?? this.carry;
     if (L) this.lampLight.position.copy(L).y += 0.12;
-    this.lampLight.intensity = L ? Math.min(1, (40 - (lamp ? ld : 0)) / 8) * (0.8 + dark * 6.5) : 0;
+    this.lampLight.intensity = L ? Math.min(1, (40 - (spot ? ld : 0)) / 8) * (0.8 + dark * 6.5) : 0;
     let room: Live | null = null, rd = 34;
     for (const l of this.list) if (isHut(l.save.kind) && l.t >= 1) {
       const d = Math.hypot(l.save.x - p.x, l.save.z - p.z);
@@ -611,6 +616,8 @@ export class Builds {
     for (const k of ['bark', 'cut'] as const) g.add(new THREE.Mesh(m[k]!, this.mats[k]));
     return g;
   }
+  /** Lanterns that stand somewhere without having been built by you. */
+  readonly lanterns: THREE.Vector3[] = [];
   fireNear = 0;
   fireAt: THREE.Vector3 | null = null;
   /** A lamp in someone's hand, or null. */

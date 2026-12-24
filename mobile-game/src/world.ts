@@ -535,6 +535,7 @@ export class World {
     if (on === this.choosing) return;
     if (on) {
       this.leaveBoat();
+      this.beyond.leave();
       this.stand();
       this.stopTour();
       this.finishBuild(false);
@@ -671,6 +672,7 @@ export class World {
     this.builds.sync([...this.save.builds, ...STANDING]);
     this.forest.clear = [...this.builds.footprints(), ...(this.visiting ? [] : this.finds.spots()), [JETTY.x, JETTY.z, 1.1], [this.boat.jetty.position.x, this.boat.jetty.position.z, 2.6]];
     this.litter(g, this.save.trees);
+    this.forest.clear.push(...this.beyond.footprints());
     // Swept earth round huts and fires; nothing grows up through a floor.
     for (const [x, z, r] of this.forest.clear) {
       const X = (x + WORLD / 2) * M, Y = (z + WORLD / 2) * M, R = (r + 0.9) * M;
@@ -681,7 +683,6 @@ export class World {
       g.fillStyle = grd;
       g.fillRect(X - R, Y - R, R * 2, R * 2);
     }
-    this.forest.clear.push(...this.beyond.footprints());
     const c = this.wearCv.getContext('2d')!, im = c.createImageData(WEAR, WEAR);
     for (let i = 0; i < this.wear.length; i++) {
       im.data[i * 4 + 1] = 255;
@@ -753,7 +754,8 @@ export class World {
   }
 
   store() {
-    if (this.visiting) return;
+    // On a visit you still find things and make friends out beyond: that is yours, and kept.
+    if (this.visiting) return writeSave(this.home, this.home.lastSeen);
     this.save.px = this.pos.x;
     this.save.pz = this.pos.z;
     this.save.yaw = this.yaw;
@@ -769,6 +771,8 @@ export class World {
     const list = [...this.save.trees].sort((a, b) => a.planted - b.planted);
     if (!list.length) return;
     this.leaveBoat();
+    this.beyond.leave();
+    if (Math.hypot(this.pos.x, this.pos.z) > 80) this.moveTo(0, 8, 0.3);
     this.ground();
     this.stand();
     // A long history is sampled evenly, always ending with the newest tree.
@@ -846,7 +850,7 @@ export class World {
   /** The middle of your forest and how far it spreads, for the wide views. */
   private frameForest() {
     // Out beyond your own land, the wide views are of wherever you are.
-    const T = Math.hypot(this.pos.x, this.pos.z) > 92 ? [] : this.save.trees;
+    const T = !this.film && Math.hypot(this.pos.x, this.pos.z) > 92 ? [] : this.save.trees;
     const c = new THREE.Vector3();
     if (T.length < 3) c.set(this.pos.x, 0, this.pos.z);
     else {
@@ -859,6 +863,8 @@ export class World {
     this.centre.copy(c);
   }
   setView(v: View) {
+    // Up on the watchtower you are high enough already.
+    if (this.beyond.up && v !== 'eyes') v = 'follow';
     this.frameForest();
     // Distance at which the whole forest fits the narrower side of the screen.
     const half = Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * Math.min(1, this.camera.aspect));
@@ -900,7 +906,7 @@ export class World {
     }
     this.pullOut = 1;
     if (d < (d < was ? 2 : 1.4)) d = 0;
-    this.distT = Math.min(125, d);
+    this.distT = Math.min(this.beyond.up ? 1.75 : 125, d);
     // Rising also tips the view down, so you never end up staring at a hillside.
     if (d > was && d > 14) this.pitchT = Math.min(this.pitchT, -0.2 - Math.min(0.35, d / 200));
     if (d === 0) this.wholeT = 0;
@@ -1316,6 +1322,7 @@ export class World {
     this.stopTour();
     this.stand();
     this.leaveBoat();
+    this.beyond.leave();
     this.film = { list: list.map((t) => ({ ...t, growth: 0 })), full: list.map((t) => t.growth), t: 0, dur: 9 + Math.min(15, list.length * 0.45), sync: 0, hour: this.env.hour };
     this.setView('sky');
     this.drift = true;
@@ -1419,6 +1426,8 @@ export class World {
       this.audio.glint(near);
       this.glintIn = 1.1 + (1 - near) * 2.6;
     }
+  }
+  private follow(dt: number) {
     const led = this.seeking || !!this.doings.errand || !!this.beyond.lead();
     if (led && (this.needleIn -= dt) <= 0) {
       this.needleIn = 0.1;
@@ -1520,6 +1529,7 @@ export class World {
     this.finishBuild(false);
     this.stand();
     this.leaveBoat();
+    this.beyond.leave();
     this.boat.home();
     this.doings.clear();
     this.unplug();
@@ -1626,7 +1636,7 @@ export class World {
     this.stopTour();
     this.stand();
     this.leaveBoat();
-    this.beyond.up = false;
+    this.beyond.leave();
     const [x, z] = to ? gate(to) : [0, 6];
     this.moveTo(x, z, to ? Math.atan2(x - to.x, z - to.z) : 0.55);
     this.fade = 1;
@@ -1726,7 +1736,8 @@ export class World {
   }
   /** What the compass leads to: something hidden, a cairn that is ready, or whoever is about. */
   private lead() {
-    const e = this.doings.lead() ?? this.beyond.lead();
+    // With the compass out, it is the compass you follow, unless you asked for a place.
+    const e = this.doings.lead() ?? (this.seeking && !this.beyond.goal ? null : this.beyond.lead());
     if (e) {
       const dx = e.x - this.pos.x, dz = e.z - this.pos.z;
       return this.ev.needle({ angle: this.yaw - Math.atan2(-dx, -dz), text: `${e.n} · ${Math.max(1, Math.round(Math.hypot(dx, dz) / 0.75))} paces` });
@@ -2149,6 +2160,7 @@ export class World {
       this.walk(dt);
       this.dream(dt);
       if (!this.visiting && !this.choosing) this.settleIn(dt);
+      if (!this.choosing) this.follow(dt);
       let changed = false, growing = false;
       for (const t of this.visiting ? [] : this.save.trees) {
         if (t.growth >= 1) continue;

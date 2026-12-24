@@ -343,7 +343,8 @@ export class Doings {
     if (!p || !me) return;
     if (v && p === v.p) v.stay = 40;
     this.face(p.root.position.x, p.root.position.z);
-    const ex = talkFor(p.def.id, w.home.bonds[p.def.id] ?? 0);
+    const ex = talkFor(p.def.id, w.home.bonds[p.def.id] ?? 0, w.home.dog);
+    if (p.def.far && !w.home.folk.includes(p.def.id)) w.home.folk.push(p.def.id);
     this.talk = { p, ex, ready: false };
     this.say(p, ex ? ex.say : pick(AFTER));
     me.gesture('listen', 5);

@@ -300,6 +300,7 @@ export class Beyond {
   }
   /** A soft light round a lamp. */
   private halos(s: Site, x: number, y: number, z: number, size: number, always = false) {
+    if (size > 1 && size < 3) this.w.builds.lanterns.push(new THREE.Vector3(x, y + 0.3, z));
     const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.halo, color: 0xffa850, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false, opacity: 0.5 }));
     h.position.set(x, y, z);
     h.scale.setScalar(size);
@@ -398,17 +399,17 @@ export class Beyond {
     for (let i = 0; i < 4; i++) for (let j = 0; j < 3 - (i > 2 ? 1 : 0) - (i === 0 ? 1 : 0); j++) bale(3.4, j * 0.44, -4.7 + i * 1.1, Math.PI / 2 + Math.sin(i * 3 + j) * 0.05);
     for (const [x, z, a] of [[2.3, -4.8, 0.2], [2.35, -3.9, -0.1], [-3.4, 3.9, 1.5], [-3.3, 2.8, 1.65]]) bale(x, 0, z, a);
     bale(-3.35, 0.44, 3.4, 1.55);
-    const heap = (r: number, h: number, x: number, z: number, seed: number) => {
+    const heap = (r: number, h: number, x: number, z: number, seed: number, crown = 1.5) => {
       const g = grain(new THREE.SphereGeometry(1, 26, 12, 0, Math.PI * 2, 0, Math.PI / 2), 0, 0.8), p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const X1 = p.getX(i), Z1 = p.getZ(i), a = Math.atan2(Z1, X1), k = 1 + 0.12 * Math.sin(a * 3 + seed) + 0.07 * Math.sin(a * 7 + seed * 2);
-        p.setXYZ(i, X1 * r * k, Math.pow(Math.max(0, p.getY(i)), 1.5) * h * (1 + 0.18 * Math.sin(X1 * 9 + Z1 * 7)), Z1 * r * k * 0.85);
+        p.setXYZ(i, X1 * r * k, Math.pow(Math.max(0, p.getY(i)), crown) * h * (1 + 0.12 * Math.sin(X1 * 9 + Z1 * 7)), Z1 * r * k * 0.85);
         g.attributes.uv.setXY(i, X1 * r * 0.55, Z1 * r * 0.55);
       }
       g.computeVertexNormals();
       o.thatch!.push(g.translate(x, 0.005, z));
     };
-    heap(1.9, 0.62, -2.15, -3.1, 1);
+    heap(1.95, 0.54, -2.15, -3.1, 1, 0.6);
     heap(1.1, 0.4, -0.6, -4.1, 4);
     heap(3.1, 0.035, 0.6, 0.4, 2);
     heap(2.2, 0.03, 0.2, 4.6, 5);
@@ -482,7 +483,7 @@ export class Beyond {
         const old = me.material as THREE.MeshLambertMaterial;
         me.material = natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap }), {
           key: 'singing', uniforms: { uSing: on }, fragmentHead: 'uniform float uSing;', color: this.rocks,
-          light: 'outgoingLight += vec3(1., .72, .34) * uSing * (.05 + pow(max(0., 1. - abs(nNoise(vec2(atan(vWP.x, vWP.z) * 14. + vWP.y * 1.5, vWP.y * 2.4)) - .5) * 9.), 2.) * 1.5);',
+          light: 'outgoingLight += vec3(1., .72, .34) * uSing * (.05 + pow(max(0., 1. - abs(nNoise(vec2(vWP.x * .8 + vWP.z * .6, vWP.y) * 2.1 + nNoise(vWP.zy * 1.3) * 1.6) - .5) * 11.), 2.) * 1.6 * smoothstep(2.6, .2, abs(vWP.y - 1.)));',
         });
       });
       s.walls.push([q.x, q.z, 0.62]);
@@ -794,7 +795,7 @@ export class Beyond {
     if (id === 'walt' && H.dog === 1) return [{ id: 'b:return', label: 'Bring Biscuit back' }];
     if (id === 'soraya') o.push({ id: 'b:tune', label: 'Hear the tune' });
     const mine = parcelOf(id);
-    if (!H.parcel && mine && !H.sent.includes(id) && (H.bonds[id] ?? 0) >= 1) o.push({ id: 'b:carry', label: 'Can I carry something?' });
+    if (!H.parcel && mine && mine.to !== H.who && !H.sent.includes(id) && (H.bonds[id] ?? 0) >= 1) o.push({ id: 'b:carry', label: 'Can I carry something?' });
     return o;
   }
   offers(): Action[] {
@@ -835,6 +836,17 @@ export class Beyond {
   }
   private gift(seeds: number) {
     this.home.seeds = Math.min(20, this.home.seeds + seeds);
+  }
+  /** Put down whatever you were in the middle of, before being somewhere else. */
+  leave() {
+    if (this.wind) {
+      this.wind = null;
+      this.w.company.me?.busyWith(null);
+      this.w.doings.hold(null, null, 0);
+    }
+    if (!this.up) return;
+    this.up = false;
+    this.w.moveTo(T.x + 4.9, T.z + 0.2, -Math.PI / 2);
   }
   act(id: string) {
     const w = this.w, H = this.home, p = w.pos, me = w.company.me, l = this.near(3.6), A = w.audio;
@@ -922,10 +934,9 @@ export class Beyond {
       A.cue('hiss');
       w.ev.deed('soak');
       this.later(1, () => w.ev.toast('Warm to the ankles, and then all the way up.'));
-      w.ev.deed('water');
     } else if (id === 'hay') {
       const c = Math.cos(BARN.rot), s = Math.sin(BARN.rot);
-      w.rest({ kind: 'lie', x: HAY.x, z: HAY.z, face: BARN.rot + 0.4, top: 0.46, out: [HAY.x + 2.4 * s + 0.6 * c, HAY.z + 2.4 * c - 0.6 * s] }, Math.PI + 0.5);
+      w.rest({ kind: 'lie', x: HAY.x, z: HAY.z, face: BARN.rot + 0.4, top: 0.56, out: [HAY.x + 2.4 * s + 0.6 * c, HAY.z + 2.4 * c - 0.6 * s] }, Math.PI + 0.5);
       w.ev.toast('It smells of last July.');
       w.ev.deed('hay');
     } else if (id === 'corn') this.corn();
@@ -1109,9 +1120,9 @@ export class Beyond {
     const face = (y: number, secs = 3) => w.doings.hold([null, new THREE.Vector3(p.x + (q.x - p.x) * 0.55, y, p.z + (q.z - p.z) * 0.55)], new THREE.Vector3(q.x, y, q.z), secs);
     let say = '';
     if (id === 'gnome') {
+      if (H.gnome !== today()) this.gift(1);
       H.gnome = today();
       A.cue('chime', 0.4);
-      this.gift(1);
       w.crouch = 3;
       say = 'He says nothing. But there is an old seed by his boot that was not there before.';
     } else if (id === 'duck') {
@@ -1160,7 +1171,7 @@ export class Beyond {
       say = 'A long pause. Then, very faintly, someone puts a kettle on.';
     } else if (id === 'horse') {
       face(p.y + 1.7, 5);
-      say = 'The marble is worn smooth just here. You are not the first.';
+      say = 'The wood is worn smooth just here. You are not the first.';
     } else if (id === 'chess') {
       face(p.y + 0.8, 3);
       const fresh = H.chess !== today();
@@ -1240,6 +1251,8 @@ export class Beyond {
       if (heel && d.hold <= 0) {
         const h = w.company.me?.heading ?? 0;
         d.go = { x: p.x + Math.cos(h) * 0.95 - Math.sin(h) * 0.3, z: p.z - Math.sin(h) * 0.95 - Math.cos(h) * 0.3, near: 0.35 };
+        // He waits on dry land, unless there are planks.
+        if (shore(d.go.x, d.go.z) < 0.3 && this.deckAt(d.go.x, d.go.z) === null) d.go = pierAt(p.x, p.z) !== null || shore(p.x, p.z) > 0.3 ? { x: p.x - Math.sin(h) * 0.9, z: p.z - Math.cos(h) * 0.9, near: 0.35 } : { x: d.root.position.x, z: d.root.position.z, near: 0.5 };
         const at = d.root.position, far = Math.hypot(at.x - p.x, at.z - p.z);
         if (far > 26) at.set(p.x - Math.sin(h) * 5, 0, p.z - Math.cos(h) * 5);
       } else if (!heel || d.hold > 0) d.go = null;
@@ -1247,7 +1260,7 @@ export class Beyond {
     for (const b of this.beasts) {
       const q = b.root.position, d = Math.hypot(q.x - w.camera.position.x, q.z - w.camera.position.z);
       b.root.visible = d < 75;
-      if (d < 75 || (b === this.dog && this.withDog)) b.update(dt, b.swim ? () => LAKE.level - 0.1 : heightAt, p);
+      if (d < 75 || (b === this.dog && this.withDog)) b.update(dt, b.swim ? () => LAKE.level - 0.1 : b === this.dog ? (x, z) => Math.max(heightAt(x, z), this.deckAt(x, z) ?? -9) : heightAt, p);
     }
     if ((this.sounds -= dt) <= 0) {
       this.sounds = 5 + Math.random() * 9;
@@ -1340,7 +1353,7 @@ export class Beyond {
   }
   /** Fetch what is near, and let go of what is far. */
   private stream() {
-    const w = this.w, p = w.pos, H = this.home;
+    const w = this.w, p = w.pos, H = this.home, now = PARCELS.find((q) => q.from === H.parcel);
     for (const s of this.sites) {
       const d = Math.hypot(s.place.x - p.x, s.place.z - p.z);
       if (s.state === 'none' && d < 105) void this.raise(s);
@@ -1357,6 +1370,7 @@ export class Beyond {
       if (!t.coming && wanted) this.bring(s).catch(() => (t.coming = false));
       if (t.o && q.id !== 'dog') {
         const was = t.o.visible;
+        if (q.id === 'gnome') t.o.position.set(s.x, heightAt(s.x, s.z), s.z); // he moves on at midnight
         t.o.visible = d < 80 && (q.id !== 'gnome' || this.seen(s) || d < 9 || H.gnome === today());
         if (was && !t.o.visible) this.stale = 3;
       }
@@ -1364,7 +1378,7 @@ export class Beyond {
     for (const l of this.locals) {
       const d = Math.hypot(l.f.x - p.x, l.f.z - p.z);
       l.wait -= 0.4;
-      if (!l.p && !l.coming && l.wait <= 0 && d < 58 && H.who !== l.f.id) {
+      if (!l.p && !l.coming && l.wait <= 0 && d < 58 && H.who !== l.f.id && w.company.wanderer?.p.def.id !== l.f.id) {
         l.coming = true;
         w.company.call(l.f.id).then((q) => {
           l.p = q;
@@ -1375,6 +1389,7 @@ export class Beyond {
           w.restock();
         }).catch(() => (l.wait = 12)).finally(() => (l.coming = false));
       } else if (l.p && (d > 80 || H.who === l.f.id)) {
+        this.hold(l.p.root);
         w.company.group.remove(l.p.root);
         l.p = null;
         l.greeted = false;
@@ -1382,10 +1397,27 @@ export class Beyond {
       }
     }
     if (this.stale > 0 && --this.stale === 0) this.sweep();
+    // Being the very person it was meant for.
+    if (w.active && !w.choosing && now && now.to === H.who) {
+      H.parcel = '';
+      if (!H.sent.includes(now.from)) H.sent.push(now.from);
+      this.gift(2);
+      w.audio.found();
+      w.ev.toast(`Come to think of it, ${now.what} ${/^two/.test(now.what) ? 'were' : 'was'} for you. You put two old seeds in your pocket.`);
+      w.store();
+    }
+    if (w.active && !w.choosing && H.dog === 1 && H.who === 'walt' && Math.hypot(G.x - p.x, G.z - p.z) < 14) {
+      H.dog = 2;
+      this.withDog = false;
+      this.kennel();
+      w.audio.cue('bark');
+      w.ev.toast('Biscuit runs three times round the yard and falls asleep in the doorway. He is home, and so are you.');
+      w.store();
+    }
     const at = placeAt(p.x, p.z);
+    if (at && this.goal === at.id && H.places.includes(at.id)) this.goal = null;
     if (at !== this.here) {
       this.here = at;
-      if (at && this.goal === at.id) this.goal = null;
       if (at && w.active) w.ev.deed('beyond');
     }
     if (this.goal === 'home' && Math.hypot(p.x, p.z) < 40) this.goal = null;
@@ -1402,6 +1434,12 @@ export class Beyond {
   private lure = 75;
   private stale = 0;
   private held = new Set<THREE.Texture>();
+  private hold(o: THREE.Object3D) {
+    o.traverse((c) => {
+      const m = (c as THREE.Mesh).material;
+      for (const q of Array.isArray(m) ? m : m ? [m] : []) for (const v of Object.values(q)) if ((v as THREE.Texture)?.isTexture) this.held.add(v as THREE.Texture);
+    });
+  }
   /** Give back the memory of whatever is no longer in sight. It is all still at hand, and returns by itself when next drawn. */
   private sweep() {
     const now = new Set<THREE.Texture>();
@@ -1423,6 +1461,7 @@ export class Beyond {
       if (d > 5 && Math.random() < dt * 0.04) q.act('look');
     } else q.heading = f.face;
     if (f.id === 'jonah') {
+      if (q.doing === 'mug' && !w.seat) q.busyWith(null);
       const plays = !q.speaking && !w.doings.talk && !q.doing;
       if (plays !== q.playing) q.hold('uke', plays ? w.company.instrument() : null);
     }

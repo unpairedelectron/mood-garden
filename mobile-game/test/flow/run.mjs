@@ -187,6 +187,21 @@ T.neighbours=async()=>{const p=await open(mk(4));const {ids,who}=await p.evaluat
  await click(p,'#menuBtn');await click(p,'[data-go=land]');await click(p,'[data-pin=lake]');await click(p,'#pinGo');await p.waitForFunction(()=>Math.hypot(__world.pos.x+124,__world.pos.z+6)<45);ok('the map takes you there',true);ok('no planting out here',await p.textContent('#plantBtn'));
  await click(p,'#plantBtn');await click(p,'[data-pin=home]');await click(p,'#pinGo');await p.waitForFunction(()=>Math.hypot(__world.pos.x,__world.pos.z)<20);ok('and home again',true);};
 
+// Leaving in the middle of things out there.
+T.leaving=async()=>{const A=mk(8);Object.assign(A,{nick:'Asha',forestName:'Banyan Hill',open:true});const a=await open(A,true);const p=await open(mk(6,1,{nick:'Ravi',open:true}),true);
+ const tower=()=>p.evaluate(()=>{const w=__world;w.moveTo(122,-116,0);w.refresh();w.act('b:up');for(let i=0;i<20;i++)w.walk(.05)});
+ await tower();ok('up on the tower',await p.evaluate(()=>__world.beyond.up&&__world.pos.y>8));
+ await p.evaluate(()=>__world.setView('sky'));ok('no sky view from inside a tower',await p.evaluate(()=>__world.view==='follow'));
+ await p.evaluate(()=>__world.startTour());ok('memory walk starts at home',await p.evaluate(()=>{const w=__world;w.walk(.05);return !w.beyond.up&&Math.hypot(w.pos.x,w.pos.z)<20}));await p.evaluate(()=>__world.stopTour());
+ await tower();await p.evaluate(()=>__world.startFilm());ok('the film is of your forest',await p.evaluate(()=>!__world.beyond.up&&Math.hypot(__world.centre.x,__world.centre.z)<40));await p.evaluate(()=>__world.stopFilm());
+ await p.evaluate(async()=>{const w=__world,m=await import('/src/places.ts');w.setView('follow');w.moveTo(-134,-6.8,1.5);w.refresh();w.act('b:skim')});ok('a stone in hand',await p.evaluate(()=>__world.beyond.engaged));await p.evaluate(async()=>{const m=await import('/src/places.ts');await __world.travel(m.PLACE.farm)});ok('put down on leaving',await p.evaluate(()=>!__world.beyond.engaged&&__world.company.me.doing!=='offer'));
+ await tower();await click(p,'#friendsBtn');await p.waitForSelector('#people [data-visit]');await click(p,'#people [data-visit]');await p.waitForFunction(()=>__world.visiting);await wait(700);ok('a visit begins in their clearing',await p.evaluate(()=>{const w=__world;w.walk(.05);return !w.beyond.up&&Math.hypot(w.pos.x,w.pos.z)<40}));
+ await p.evaluate(async()=>{const w=__world,b=w.beyond;w.moveTo(-108,107,0);w.refresh();for(let i=0;i<40;i++)b.update(.05);w.store()});ok('found on a visit, kept for good',await p.evaluate(()=>{const s=JSON.parse(localStorage['moodgarden.grove.v1']);return s.places.includes('springs')&&s.trees.length===6}));
+ await p.evaluate(()=>{__world.beyond.goal='lake'});await wait(700);ok('the needle works on a visit',await p.textContent('.needle'));
+ await click(p,'#goHome');await p.waitForFunction(()=>!__world.visiting);ok('home again',await p.evaluate(()=>__world.save.trees.length===6));
+ ok('a parcel meant for you is yours',await p.evaluate(async()=>{const w=__world,m=await import('/src/places.ts'),q=m.PARCELS[0];w.home.who=q.to;w.home.parcel=q.from;for(let i=0;i<30;i++)w.beyond.update(.05);const r=w.home.parcel===''&&w.home.sent.includes(q.from);w.home.who='mira';return r}));
+ ok('the gnome gives one seed a day',await p.evaluate(()=>{const w=__world,n=w.home.seeds;w.home.gnome='';for(let i=0;i<6;i++)w.beyond.wonder('gnome');return w.home.seeds===n+1}));await a.close();};
+
 const only=process.argv.slice(2).filter(a=>!a.startsWith('-'));
 const b=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
 for(name of only.length?only:Object.keys(T)){console.log(name);ctx=await b.newContext({viewport:{width:390,height:800},deviceScaleFactor:1,hasTouch:true,isMobile:true,acceptDownloads:true,permissions:['clipboard-read','clipboard-write']});
