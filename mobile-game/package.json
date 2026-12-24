@@ -12,7 +12,8 @@
     "test": "vitest run --testTimeout=30000",
     "test:flow": "node test/flow/run.mjs",
     "app": "tsc --noEmit && vite build && cap sync",
-    "test:app": "node test/flow/app.mjs"
+    "test:app": "node test/flow/app.mjs",
+    "test:lake": "node test/flow/lake.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

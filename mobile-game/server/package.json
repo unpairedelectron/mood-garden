@@ -1,0 +1,16 @@
+{
+  "name": "mood-garden-lake",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8799",
+    "check": "tsc --noEmit",
+    "test": "node test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "typescript": "~5.8.3",
+    "wrangler": "^4.0.0"
+  }
+}

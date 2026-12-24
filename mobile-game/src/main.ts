@@ -24,7 +24,9 @@ import { Friends, clean, decodeGrove, encodeGrove, host, type Grove } from './fr
 import { GUIDE, PAGE } from './guide';
 import { buzz, canShare, give, isApp, ready, restore, setBuzz, share, shell } from './native';
 import { LAKESIDE, TOGETHER } from './circle';
-import { IN, LENGTH, OUT, isDawn, nextStart } from './session';
+import { Lake } from './lake';
+import { wearCode } from './wearing';
+import { clock, IN, LENGTH, OUT, isDawn, nextStart } from './session';
 import { MOODS, MOOD_BY_ID, type MoodId } from './moods';
 import { TREES_TO_CLAIM, nextRank, rankOf } from './realm';
 import { KEY, applyAway, clearSave, loadSave, maxTrees, saving, tidy, writeSave, type BuildKind, type FindId, type Settings, type TreeSave } from './state';
@@ -1208,6 +1210,7 @@ function privacySheet() {
     <p class="prose">What you plant, the notes you write, your settings and your pictures are stored on this device only. ${isApp ? 'If your phone backs up its apps, they are part of that backup.' : ''}</p>
     <p class="prose">Something leaves the device only when you choose it: when you share a picture or film, save a backup file, or send a friend your forest code. A forest code holds kinds of tree and where they stand, your buildings, glades, forest name and nickname. It never holds your notes, dates or pictures.</p>
     ${friends.live ? '<p class="prose">On this page you can also set your forest to Open. Then the same things a forest code holds, and where you are walking, are visible to people who can open this page, until you close it.</p>' : ''}
+    ${lake.known ? '<p class="prose">If you open Breathe together, the app asks our small server how many people are by the lake. If you sit down there, the others see the person you walk as, what they wear, your seat, how you breathe and the feeling you leave. There is no name and no way to write. It is passed on and never stored, and it ends when you leave. The rest of the game never uses the internet.</p>' : ''}
     <p class="prose">Erase everything, in Settings, deletes all of it for good.</p>
     <p class="prose">Mood Garden is a place to rest and notice how you feel. It is not medical care. If you are struggling, please talk to someone you trust or a health professional.</p>
     <div class="row"><button class="ghost" id="back">Back</button></div>`);
@@ -1425,7 +1428,7 @@ $('#tourStop').addEventListener('click', () => world.stopTour());
 
 // -------------------------------------------------------------------- boot
 let begunAt = -1e9;
-const friends = new Friends();
+const friends = new Friends(), lake = new Lake();
 friends.change = () => {
   if (performance.now() - begunAt < 90000) post();
   const dot = $('#friendDot');
@@ -1468,7 +1471,9 @@ window.setInterval(() => {
   // A pasted copy of a forest is walked alone; a friend's open forest is shared.
   const at = v ? v.peer || 'alone' : '';
   const place = world.circle.shared ? TOGETHER : at || friends.me;
-  world.friends = world.active ? friends.friends.filter((f) => f.at === place && (at !== 'alone')) : [];
+  // Where the page has no live room, the lake brings the company.
+  if (!friends.live) lake.update(world.active && world.circle.shared ? world.circle.told : null, save.who, wearCode(save.wear));
+  world.friends = !world.active ? [] : world.circle.shared && !friends.live ? lake.folk : friends.friends.filter((f) => f.at === place && (at !== 'alone'));
   // Out beyond your own land there is nothing to plant, but there is a map.
   const out = Math.hypot(world.pos.x, world.pos.z) > 80;
   if (out !== ui.classList.contains('is-out')) {
@@ -1484,23 +1489,33 @@ window.setInterval(() => {
 const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
 const sitting = () => friends.friends.filter((f) => f.at === TOGETHER).length;
 const until = (start: number) => {
-  const s = Math.max(0, Math.round((start - Date.now()) / 1000));
+  const s = Math.max(0, Math.round((start - clock()) / 1000));
   return s < 60 ? 'in less than a minute' : `in ${many(Math.round(s / 60), 'minute', 'minutes')}`;
 };
 /** One honest line about when the next circle is and who is really there. */
 function circleTime() {
-  const start = nextStart(Date.now()), n = sitting(), when = start <= Date.now() ? 'is under way by the lake' : `begins ${until(start)}`;
+  const start = nextStart(clock()), n = sitting(), when = start <= clock() ? 'is under way by the lake' : `begins ${until(start)}`;
   const who = n ? `. ${many(n, 'person is', 'people are')} there` : '';
-  return `${isDawn(start) ? 'A sunrise circle' : 'A sunset circle'} ${friends.live ? when + who : 'whenever you like'}`;
+  return `${isDawn(start) ? 'A sunrise circle' : 'A sunset circle'} ${friends.live || (lake.known && navigator.onLine) ? when + who : 'whenever you like'}`;
 }
-function circleSheet() {
-  const start = nextStart(Date.now()), n = sitting(), live = friends.live, on = start <= Date.now(), dawn = live ? isDawn(start) : new Date().getHours() < 14, [times, folk] = save.breathed, fire = world.visiting ? null : save.builds.find((b) => b.kind === 'fire');
+/** What the lake last said: undefined before it answers, null when it cannot be reached. */
+function circleSheet(lakeside?: { here: number; full: boolean } | null) {
+  const asking = !friends.live && lake.known && lakeside === undefined, byLake = !friends.live && !!lakeside && !lakeside.full;
+  const start = nextStart(clock()), n = byLake ? lakeside!.here : sitting(), live = friends.live || byLake, on = start <= clock(), dawn = live ? isDawn(start) : new Date().getHours() < 14, [times, folk] = save.breathed, fire = world.visiting ? null : save.builds.find((b) => b.kind === 'fire');
   openSheet(`<h2>Breathe together</h2><p class="sheet__sub">Six minutes of slow stretching and breathing round a fire by Long Lake, led by ${dawn ? 'Noor as the sun comes up' : 'Elin as the sun goes down'}. Nobody speaks, and nobody has a name.</p>
-    <div class="when"><b>${live ? (on ? 'Under way now' : `Begins ${until(start)}`) : 'Whenever you like'}</b><span>${live ? (n ? `${many(n, 'person is', 'people are')} sitting there` : 'Nobody is there yet. Somebody has to be first.') : `Only you and ${dawn ? 'Noor' : 'Elin'} here. Circles with other people need the online version.`}</span></div>
-    <button class="cta wide" id="goCircle">${live ? (on ? 'Join quietly' : 'Walk over and sit down') : 'Begin'}</button>
-    ${fire ? '<button class="ghost wide" id="ownCircle">At my own fire instead</button><p class="sheet__sub small">Friends who are visiting you can sit down with you.</p>' : ''}
+    <div class="when"><b>${asking ? 'One moment' : live ? (on ? 'Under way now' : `Begins ${until(start)}`) : 'Whenever you like'}</b><span>${live ? (n ? `${many(n, 'person is', 'people are')} sitting there` : 'Nobody is there yet. Somebody has to be first.') : asking ? 'Looking to see who is there…' : `Only you and ${dawn ? 'Noor' : 'Elin'} here. ${lakeside ? 'The lake is full just now.' : lake.known ? 'The lake cannot be reached just now.' : 'Circles with other people need the online version.'}`}</span></div>
+    <button class="cta wide" id="goCircle" ${asking ? 'disabled' : ''}>${live ? (on ? 'Join quietly' : 'Walk over and sit down') : 'Begin'}</button>
+    ${fire ? '<button class="ghost wide" id="ownCircle">At my own fire instead</button>' : ''}${fire && friends.live ? '<p class="sheet__sub small">Friends who are visiting you can sit down with you.</p>' : ''}
     ${times ? `<p class="sheet__sub small">You have sat in ${many(times, 'circle', 'circles')}${folk ? `, with ${many(folk, 'person', 'people')}` : ''}.</p>` : ''}
+    ${byLake ? '<p class="sheet__sub small">The others see the person you walk as, what they wear, how you breathe, and the feeling you leave. Nothing else, and nothing is kept.</p>' : ''}
     <p class="sheet__sub small">Only do what feels good in your own body. Sitting still and watching is welcome too.</p>`);
+  if (asking) {
+    const sub = sheet.querySelector('.when');
+    void lake.ask(nextStart).then((q) => {
+      // Only if you are still looking at this.
+      if (sub?.isConnected && sheet.classList.contains('is-on')) circleSheet(q);
+    });
+  }
   sheet.querySelector('#goCircle')!.addEventListener('click', () => {
     closeSheet();
     if (world.visiting) $('#goHome').click();
@@ -1516,12 +1531,12 @@ function circleHere() {
   const f = world.builds.nearest(['fire'], world.pos.x, world.pos.z, 6);
   if (!f) return;
   if (Math.hypot(f.save.x - LAKESIDE.x, f.save.z - LAKESIDE.z) < 1) return circleSheet();
-  const on = world.friends.find((q) => q.ring && Date.now() - q.ring.start < LENGTH * 1000 && Math.hypot(q.x - f.save.x, q.z - f.save.z) < 7);
+  const on = world.friends.find((q) => q.ring && clock() - q.ring.start < LENGTH * 1000 && Math.hypot(q.x - f.save.x, q.z - f.save.z) < 7);
   const spot = { x: f.save.x, z: f.save.z };
   if (on) void world.circle.join('home', spot, on.ring!.start, on.ring!.start % 2 === 0);
   else {
     // The last digit says which light it is, so that visitors see the same one.
-    const dawn = new Date().getHours() < 14, at = Math.floor((Date.now() + 12000) / 2) * 2 + (dawn ? 0 : 1);
+    const dawn = new Date().getHours() < 14, at = Math.floor((clock() + 12000) / 2) * 2 + (dawn ? 0 : 1);
     void world.circle.join('home', spot, at, dawn);
   }
 }
@@ -1609,7 +1624,7 @@ world.circle.onEnd = (e) => {
     const at = world.circle.at;
     if (!at || world.circle.company.length) return;
     at.kind = 'alone';
-    at.start = Date.now() + 800;
+    at.start = clock() + 800;
   });
   document.querySelectorAll<HTMLElement>('[data-gift]').forEach((b) => b.addEventListener('click', () => {
     world.circle.gift = Number(b.dataset.gift);
@@ -1641,9 +1656,9 @@ world.circle.onEnd = (e) => {
 }
 /** Every second: is a circle about to begin, and is a seed waiting to be planted? */
 function circleTick() {
-  world.myPeer = friends.me;
-  const start = nextStart(Date.now()), n = sitting(), s = (start - Date.now()) / 1000, soon = $('#soon');
-  const show = friends.live && !world.circle.on && !world.evening.on && (s < 150 || n > 0);
+  world.myPeer = friends.live ? friends.me : lake.me;
+  const start = nextStart(clock()), n = sitting(), s = (start - clock()) / 1000, soon = $('#soon');
+  const show = (friends.live || (lake.known && navigator.onLine)) && !world.circle.on && !world.evening.on && (s < 150 || n > 0);
   soon.classList.toggle('is-on', show);
   if (show) soon.querySelector('span')!.textContent = `${isDawn(start) ? 'Sunrise' : 'Sunset'} circle ${s <= 0 ? 'under way' : until(start)}${n ? ` · ${n} there` : ''}`;
   if (save.handed.length && world.active && !world.visiting && !world.circle.on && !world.evening.on && !sheet.classList.contains('is-on') && Math.hypot(world.pos.x, world.pos.z) < 60) {

@@ -67,8 +67,8 @@ See your forest from above, from the side or from the top. Fill a field guide wi
 the whole forest grow again from its first tree. Send a friend a code, and they can walk through it too, and leave you a lantern, a bench or one gentle line.
 
 NOTHING PULLING AT YOU
-No ads, no purchases, no account, no tracking, no streaks to lose. It works without a connection, and what you
-write stays on your device.
+No ads, no purchases, no account, no tracking, no streaks to lose. It works without a connection, apart from
+sitting with other people by the lake, and what you write stays on your device.
 
 Mood Garden is a place to rest. It is not medical care.
 
@@ -83,10 +83,14 @@ The first release.
 
 ## Questions the stores ask
 
-**Apple, App Privacy:** Data Not Collected.
-**Google, Data safety:** no data collected, no data shared. Players can delete everything in Settings, Erase everything.
+The next lines describe an app built with the lake (`server/README.md`). Without it, nothing leaves the phone.
+
+**Apple, App Privacy:** Data Not Collected. Apple counts data as collected when it is kept longer than answering the
+request needs; the lake keeps nothing. Check Apple's current wording when you fill in the form.
+**Google, Data safety:** what is sent in a circle is only processed for a moment and never stored. Read the form's
+current wording on data "processed ephemerally" and answer it accordingly; encrypted in transit: yes. Nothing else is sent. Players can delete everything in Settings, Erase everything.
 **Tracking / ads / analytics:** none. **Account needed:** no. **Encryption:** none of its own (set in Info.plist).
-**Age rating:** no violence, fear, gambling, substances or mature themes. No chat and no web access. Forest codes are
+**Age rating:** no violence, fear, gambling, substances or mature themes. No chat and no web access. People in a circle see each other's figure, breathing and one of six feelings, with no names: answer yes if asked whether players can interact. Forest codes are
 text that players send each other outside the app; they carry a forest name and nickname, limited to letters and 24
 and 16 characters. Answer yes if asked whether players can share content they made. Expect the lowest or second-lowest rating.
 **Google target audience:** 13 and over. Choosing younger ages brings in the Families rules.

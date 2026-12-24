@@ -7,7 +7,7 @@ import { U } from './env';
 import type { Friend } from './friends';
 import { MOODS, type MoodId } from './moods';
 import type { Person } from './people';
-import { ahead, bodyAt, giver, IN, isDawn, LENGTH, momentAt, nextStart, PLAN, seatAt, SEATS, type Moment } from './session';
+import { ahead, bodyAt, clock, giver, IN, isDawn, LENGTH, momentAt, nextStart, PLAN, seatAt, SEATS, type Moment } from './session';
 import { heightAt, LAKE } from './terrain';
 import { glowTexture, type World } from './world';
 
@@ -98,7 +98,7 @@ export class Circle {
     return this.at && this.at.kind !== 'alone' ? [this.at.start, this.held ? 1 : 0, this.gift, this.seat] : null;
   }
   private get now() {
-    return Date.now() + ahead(this.company.map((f) => f.ring!.skew));
+    return clock() + ahead(this.company.map((f) => f.ring!.skew));
   }
   /** Seconds since it began; below zero while waiting. */
   get t() {
@@ -111,7 +111,7 @@ export class Circle {
   async join(kind: Place['kind'], spot: { x: number; z: number } = LAKESIDE, start = 0, dawn?: boolean) {
     const w = this.w, ask = ++this.ask;
     if (this.at) return;
-    const begin = start || (kind === 'lake' ? nextStart(Date.now()) : Date.now() + 5000);
+    const begin = start || (kind === 'lake' ? nextStart(clock()) : clock() + 5000);
     this.restore = w.env.mark();
     const from: [number, number, number] | null = kind === 'home' ? null : [w.pos.x, w.pos.z, w.yaw];
     this.at = { x: spot.x, z: spot.z, start: begin, kind, dawn: dawn ?? (kind === 'lake' ? isDawn(begin) : new Date().getHours() < 14) };

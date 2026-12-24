@@ -6,6 +6,12 @@ import { mix, shape, type PoseId, type Shape } from './flow';
 export const IN = 4, OUT = 6, BREATH = IN + OUT;
 /** A circle begins by the lake this often, for everyone in the world at once. */
 export const PERIOD = 600;
+/** Raise this whenever PLAN or its lengths change: people only sit with others who breathe to the same plan. */
+export const TIMETABLE = 1;
+let off = 0;
+/** The time circles go by. The phone's own, or the lake's once it has been asked. */
+export const clock = () => Date.now() + off;
+export const setClock = (ms: number) => void (off = ms);
 /** Seconds to sit down in once it has begun. */
 export const SETTLE = 14;
 export interface Step { pose: PoseId; left: boolean; breaths: number; cue: string; line: string }

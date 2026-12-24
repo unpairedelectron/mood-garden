@@ -106,6 +106,7 @@ Settings has text size, reduced movement, left or right stick, look speed, vibra
 
 Saves live on the device. Nothing is sent anywhere until you set your forest to Open or copy its code. What is
 shared is tree kinds and places, buildings, glades, forest name and nickname, and on a live visit who you walk as, never the notes on your trees.
+In the app, Breathe together uses a small server (`server/`) that passes on seats, breaths and feelings, without names, and stores nothing.
 
 ## The iOS and Android apps
 
@@ -119,6 +120,7 @@ and support pages, and screenshots. `node tools/icons.mjs` makes every icon and 
 browser with real touches: camera, choosing a person, every trail, place, neighbour and hidden wonder, levels and keepsakes, the fireside, building, claiming, friends, boat, animals, pictures, film
 and backups.
 `npm run build && npm run test:app` runs the built app through Capacitor's own bridge with a pretend phone behind it.
+`npm run test:lake` seats two phones in one circle through the real server, after `npm install` in `server/`.
 
 ## Run it
 
@@ -182,6 +184,7 @@ src/
 ├── native.ts    # what changes inside the iOS and Android apps
 ├── life.ts      # who lives here and why; insects and the flock
 ├── pond.ts, weather.ts, post.ts, terrain.ts, state.ts, moods.ts, audio.ts
+server/          # the lake: lets phone app players share a circle (see server/README.md)
 tools/           # offline asset pipeline (not shipped)
 ```
 

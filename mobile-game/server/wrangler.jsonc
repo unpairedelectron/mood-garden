@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mood-garden-lake",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "LAKE", "class_name": "Lake" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lake"] }],
+  // Nothing about anyone is written down, logs included.
+  "observability": { "enabled": false }
+}

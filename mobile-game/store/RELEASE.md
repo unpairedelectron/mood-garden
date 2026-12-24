@@ -17,7 +17,7 @@ Needs Node 24 or newer.
 
 ```bash
 npm ci
-npm test && npm run test:flow
+npm test && npm run test:flow && npm run test:lake
 npm run build && npm run test:app
 npm run app
 ```
