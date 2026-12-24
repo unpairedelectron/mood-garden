@@ -8,6 +8,7 @@ import { MOODS } from './moods';
 import { GLADES } from './realm';
 import { freshSave, type BuildSave, type Save, type TreeSave } from './state';
 import { dry } from './terrain';
+import { wearCode } from './wearing';
 
 export interface Grove { name: string; by: string; trees: TreeSave[]; builds: BuildSave[]; glades: string[] }
 
@@ -117,7 +118,7 @@ interface Ui { share(o: { at: HTMLElement; change(s: { open?: boolean } | null):
 export interface Host { use(n: 'room'): Promise<Room | null>; use(n: 'db'): Promise<Db | null>; use(n: 'ui'): Promise<Ui | null>; use(n: 'user'): Promise<{ id(): Promise<string | null> } | null>; use(n: 'downloads'): Promise<{ save(o: { filename: string; data: Blob }): Promise<unknown> } | null> }
 export const host = () => (window as unknown as { claude?: Host }).claude;
 
-export interface Friend { peer: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; emote: [string, number] | null; who: PersonId | '' }
+export interface Friend { peer: string; name: string; /** Whose forest they are walking in. */ at: string; x: number; z: number; code: string; grove: Grove | null; emote: [string, number] | null; who: PersonId | ''; /** What they wear, and how they sit: kind, height of the seat, which way. */ wear: string; pose: [number, number, number] }
 export interface Saved { id: string; grove: Grove }
 const num = (v: unknown, lim: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
 
@@ -179,7 +180,7 @@ export class Friends {
       let hit = this.cache.get(p.peer);
       if (!hit || hit.code !== code) this.cache.set(p.peer, (hit = { code, grove: code ? decodeGrove(code) : null }));
       const e = Array.isArray(q.e) && typeof q.e[0] === 'string' && typeof q.e[1] === 'number' ? ([q.e[0], q.e[1]] as [string, number]) : null;
-      const f: Friend = { peer: p.peer, name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 90), z: num(q.z, 90), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '' };
+      const f: Friend = { peer: p.peer, name: clean(q.n, 16) || 'A friend', at: typeof q.at === 'string' && q.at ? q.at : p.peer, x: num(q.x, 90), z: num(q.z, 90), code, grove: hit.grove, emote: e, who: isPerson(q.c) ? q.c : '', wear: typeof q.w === 'string' ? q.w.slice(0, 4) : '0000', pose: Array.isArray(q.s) ? [Math.round(num(q.s[0], 4)) || 0, Math.max(0, num(q.s[1], 1)), num(q.s[2], 7)] : [0, 0, 0] };
       if (e) {
         const was = this.seen.get(p.peer);
         this.seen.set(p.peer, e[1]);
@@ -198,12 +199,14 @@ export class Friends {
     void this.room?.presence({ e: [kind, Date.now()] }).catch(() => {});
   }
   /** Tell friends where you are, a few times a second at most. Nothing is sent until you open your forest or visit one. */
+  /** How you are sitting: kind, height, which way. */
+  pose: [number, number, number] = [0, 0, 0];
   update(dt: number, home: Save, at: string, x: number, z: number) {
     this.wait -= dt;
     if (this.wait > 0 || !this.room) return;
     this.wait = 0.15;
     const here = home.open || at;
-    const s = here ? { n: clean(home.nick, 16) || 'A friend', at: at || null, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, c: home.who || null } : { n: null, c: null, at: null, x: null, z: null, f: null };
+    const s = here ? { n: clean(home.nick, 16) || 'A friend', at: at || null, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, c: home.who || null, w: wearCode(home.wear), s: this.pose } : { n: null, c: null, w: null, s: null, at: null, x: null, z: null, f: null };
     const key = JSON.stringify(s);
     if (key === this.sent) return;
     this.sent = key;

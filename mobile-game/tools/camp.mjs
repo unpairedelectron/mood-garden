@@ -18,6 +18,8 @@ for (const [asset, name, keep, px] of [
   // the hidden finds
   ['Ukulele_01', 'ukulele', 0.5, 512], ['vintage_binocular', 'binocular', 0.2, 512], ['treasure_chest', 'chest', 0.08, 1024], ['seadogs_compass', 'compass', 0.4, 512], ['vintage_oil_lamp', 'oillamp', 0.8, 512],
   ['tea_set_01', 'teaset', 0.15, 512], ['Rockingchair_01', 'rocker', 0.7, 1024], ['boombox', 'boombox', 0.6, 512], ['mantel_clock_01', 'clock', 0.5, 512],
+  // camping, the cabin, and things to do
+  ['painted_wooden_sofa', 'sofa', 0.7, 1024], ['throw_pillows_01', 'pillows', 0.12, 1024], ['fishermans_hat', 'hat', 0.35, 512], ['watering_can_metal_01', 'can', 0.25, 512], ['pot_enamel_01', 'pot', 0.25, 512], ['hatchet', 'hatchet', 0.2, 512],
 ]) {
   if (only.length && !only.includes(name)) continue;
   const doc = await io.read(`${raw}${asset}/${asset}.gltf`);
@@ -32,4 +34,12 @@ for (const [asset, name, keep, px] of [
   await io.write(`${out}${name}.glb`, doc);
   const tris = doc.getRoot().listMeshes().flatMap((m) => m.listPrimitives()).reduce((s, p) => s + (p.getIndices()?.getCount() ?? 0) / 3, 0);
   console.log(name, tris, 'tris', (fs.statSync(`${out}${name}.glb`).size / 1024) | 0, 'kB');
+}
+
+// Cloth for tents, blankets, shawls and knitwear.
+if (!only.length || only.includes('cloth')) for (const [tex, name] of [['wool_boucle', 'plaid'], ['rough_linen', 'linen'], ['knitted_fleece', 'knit']]) {
+  // Plain cloth is kept as pale grey weave, to be dyed in the game.
+  const im = sharp(`${raw}cloth/${tex}_d.jpg`).resize(512, 512);
+  await (name === 'plaid' ? im : im.greyscale().normalise({ lower: 0, upper: 99 }).linear(0.55, 110)).webp({ quality: 80 }).toFile(`${out}${name}.webp`);
+  await sharp(`${raw}cloth/${tex}_n.jpg`).resize(512, 512).webp({ quality: 80 }).toFile(`${out}${name}_n.webp`);
 }

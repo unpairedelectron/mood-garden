@@ -161,7 +161,32 @@ export class Animal {
   private eaten = 0;
   /** Keeps you company while true. */
   follow = false;
-  offer(at: THREE.Vector3) {
+  /** Stands still this much longer: being stroked, or waiting to see what you have. */
+  hold = 0;
+  wait = 0;
+  /** 0 at ease, 1 about to run: how far it has noticed you while you creep up. */
+  alert = 0;
+  private hand = false;
+  private met = 0;
+  get facing() {
+    return this.yaw;
+  }
+  /** How much of the apple is gone, 0 to 1. */
+  get bites() {
+    return Math.min(1, this.eaten / 4.2);
+  }
+  /** You moved away with it. */
+  refuse() {
+    this.treat = null;
+    this.mode = 'look';
+    this.t = 3;
+  }
+  offer(at: THREE.Vector3, hand = false, keep = false) {
+    if (keep) {
+      this.treat?.copy(at);
+      return;
+    }
+    this.hand = hand;
     this.treat = at.clone();
     this.eaten = 0;
     this.mode = 'walk';
@@ -187,7 +212,35 @@ export class Animal {
   enter(walker: THREE.Vector3) {
     this.roam(walker, 10, 17);
   }
-  update(dt: number, walker: THREE.Vector3, walkerSpeed: number, solid: [number, number, number][], calm: Calm | null) {
+  /** Ears and eyes: it hears you coming, sooner from in front than from behind. */
+  private notice(dt: number, d: number, dx: number, dz: number, v: number, ease: number, quiet: boolean, onMet: (a: Animal) => void) {
+    this.met = Math.max(0, this.met - dt);
+    const R = SPEC[this.kind].shy * 2;
+    if (!quiet || this.follow || this.treat || this.mode === 'flee') {
+      this.alert = Math.max(0, this.alert - dt * 0.4);
+      return;
+    }
+    const ahead = (-dx * Math.sin(this.yaw) - dz * Math.cos(this.yaw)) / (d || 1), sees = ahead > 0.35 ? 1.5 : ahead > -0.3 ? 0.85 : 0.4;
+    if (d < R && v > 0.12) this.alert += dt * 0.34 * (1 - d / R) * sees * (0.4 + 0.6 * ease) * (this.mode === 'graze' ? 0.55 : 1.1);
+    else this.alert = Math.max(0, this.alert - dt * 0.13);
+    if (this.alert > 0.5 && this.mode === 'graze') {
+      this.mode = 'look';
+      this.t = 3;
+    }
+    if (this.alert >= 1) {
+      this.mode = 'flee';
+      this.alert = 0;
+      this.t = 3 + Math.random() * 2;
+      const a = Math.atan2(dz, dx) + (Math.random() - 0.5) * 0.9;
+      this.target.set(this.pos.x + Math.cos(a) * 26, this.pos.z + Math.sin(a) * 26);
+    } else if (d < 1.9 + SPEC[this.kind].height * 0.35 && !this.met) {
+      this.met = 240;
+      this.alert = 0;
+      this.hold = 14;
+      onMet(this);
+    }
+  }
+  update(dt: number, walker: THREE.Vector3, walkerSpeed: number, solid: [number, number, number][], calm: Calm | null, quiet = false, onMet: (a: Animal) => void = () => {}) {
     const S = SPEC[this.kind];
     const dx = this.pos.x - walker.x, dz = this.pos.z - walker.z;
     const d = Math.hypot(dx, dz);
@@ -195,12 +248,20 @@ export class Animal {
     // Standing quietly lets them come close; walking up or running sends them off.
     // Each apple shared makes it a little less wary of you, for good.
     const ease = Math.max(0.12, 1 - (this.kin?.trust ?? 0) * 0.17);
-    const nerve = this.follow ? 0 : S.shy * ease * (this.treat ? (walkerSpeed > 1.2 ? 0.8 : 0) : calm?.sit ? 0.3 : walkerSpeed > 3 ? 1.7 : walkerSpeed > 0.4 ? 1 : 0.45);
+    const nerve = this.follow ? 0 : S.shy * ease * (this.treat ? (walkerSpeed > 1.2 ? 0.8 : 0) : calm?.sit ? 0.3 : quiet ? 0 : walkerSpeed > 0.35 ? 0.85 : 0.4);
+    this.notice(dt, d, dx, dz, walkerSpeed, ease, quiet, onMet);
+    if (this.hold > 0 || this.wait > 0) {
+      this.hold -= dt;
+      this.wait -= dt;
+      this.mode = 'look';
+      this.t = 2;
+    }
     if (this.treat && this.mode !== 'flee') {
       this.target.set(this.treat.x, this.treat.z);
-      const reach = Math.hypot(this.pos.x - this.treat.x, this.pos.z - this.treat.z), stop = S.height * 0.55;
+      const reach = Math.hypot(this.pos.x - this.treat.x, this.pos.z - this.treat.z), stop = S.height * (this.hand ? 0.8 : 0.55);
       if (reach < stop + 0.12) {
-        this.mode = 'graze';
+        // From a hand it eats with its head up; from the ground, down in the grass.
+        this.mode = this.hand ? 'look' : 'graze';
         this.t = 9;
         this.eaten += dt;
         const face = Math.atan2(this.treat.x - this.pos.x, this.treat.z - this.pos.z) - this.yaw;
@@ -325,6 +386,10 @@ export interface Calm { at: THREE.Vector3; sit: boolean }
 
 export class Animals {
   calm: Calm | null = null;
+  /** You are creeping, not walking. */
+  quiet = false;
+  /** You reached one without it minding. */
+  onMet: (a: Animal) => void = () => {};
   readonly group = new THREE.Group();
   readonly herd: Animal[] = [];
   /** Which acquaintances may turn up here (empty when visiting someone). */
@@ -443,7 +508,7 @@ export class Animals {
     }
     const calm = this.calm;
     const near = solid.filter((o) => this.herd.some((a) => Math.abs(o[0] - a.pos.x) < 4 && Math.abs(o[1] - a.pos.z) < 4));
-    for (const a of this.herd) a.update(dt, walker, speed, near, calm);
+    for (const a of this.herd) a.update(dt, walker, speed, near, calm, this.quiet, this.onMet);
     for (let i = this.herd.length - 1; i >= 0; i--) if (this.herd[i].gone) this.group.remove(this.herd.splice(i, 1)[0].root);
     this.updateBirds(dt, walker, speed);
   }

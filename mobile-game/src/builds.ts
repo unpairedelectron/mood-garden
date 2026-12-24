@@ -21,6 +21,8 @@ export const BUILDS: BuildDef[] = [
   { kind: 'basket', name: 'Feeding basket', about: 'Deer come to graze around it', r: 0.7, max: 4 },
   { kind: 'barrel', name: 'Rain barrel', about: 'For beside the door', r: 0.6, max: 8 },
   { kind: 'table', name: 'Table', about: 'For outdoors', r: 0.8, max: 6 },
+  { kind: 'tent', name: 'Canvas tent', about: 'Lie down with your head under the stars', r: 1.7, max: 5 },
+  { kind: 'mat', name: 'Blanket', about: 'Sit on the ground, or lie back and look up', r: 1.2, max: 8 },
 ];
 export const BUILD_BY_KIND = Object.fromEntries(BUILDS.map((b) => [b.kind, b])) as Record<BuildKind, BuildDef>;
 export const isHut = (k: BuildKind) => k === 'cabin' || k === 'round';
@@ -28,7 +30,7 @@ export const isHut = (k: BuildKind) => k === 'cabin' || k === 'round';
 // ---------------------------------------------------------------- geometry
 const W = 2.2, D = 2.5, FLOOR = 0.3, DOOR = 0.6, PORCH = 1.5;
 const RR = 2.25; // roundhouse radius
-type Mat = 'bark' | 'cut' | 'plank' | 'floor' | 'stone' | 'thatch' | 'glass';
+type Mat = 'bark' | 'cut' | 'plank' | 'floor' | 'stone' | 'thatch' | 'glass' | 'canvas' | 'plaid' | 'quilt' | 'rope';
 type Parts = Partial<Record<Mat, THREE.BufferGeometry[]>>;
 
 /** Lay a texture so its grain runs along one axis, whatever face it is on. */
@@ -183,6 +185,85 @@ function campfire(): Parts {
   return o;
 }
 
+/** A blanket lying loosely: rounded corners, small rucks, a little thickness. */
+function blanket(w: number, d: number, x: number, y: number, z: number, scale = 1.3, thick = 0.018) {
+  const g = new THREE.PlaneGeometry(w, d, 22, 18).rotateX(-Math.PI / 2), p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const X = p.getX(i), Z = p.getZ(i), ex = Math.abs(X) / (w / 2), ez = Math.abs(Z) / (d / 2), edge = Math.max(ex, ez);
+    uv.setXY(i, X * scale, Z * scale);
+    const ruck = Math.sin(X * 5 + Z * 2.3 + x) * Math.sin(Z * 4.1 - X * 1.7 + z) * 0.007 + Math.sin(X * 11 + Z * 7) * 0.003;
+    p.setXYZ(i, X + Math.sin(Z * 6 + x) * 0.012 * ex, edge > 0.99 ? -0.002 : thick + Math.max(-0.006, ruck), Z + Math.sin(X * 5) * 0.014 * ez);
+  }
+  g.translate(x, y, z).computeVertexNormals();
+  return g;
+}
+const TENT = { w: 1.15, h: 1.55, d: 1.2 };
+function tent(): Parts {
+  const { w, h, d } = TENT, o: Parts = { canvas: [], rope: [], plaid: [], quilt: [] };
+  for (const z of [-d - 0.02, d + 0.02]) log(o, [0, -0.25, z], [0, h + 0.12, z], 0.032);
+  log(o, [0, h - 0.08, -d - 0.12], [0, h - 0.08, d + 0.12], 0.026);
+  // Canvas sags a little between ridge and pegs, and lifts at the hem.
+  for (const s of [-1, 1]) {
+    const g = new THREE.PlaneGeometry(1, 1, 14, 16), p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const t = uv.getY(i), q = uv.getX(i) * 2 - 1, sag = Math.sin(t * Math.PI) * 0.075 * (1 - q * q * 0.75) + Math.sin(q * 9 + t * 4) * 0.007;
+      p.setXYZ(i, s * (w * (1 - t) - sag * 0.8), 0.04 + (h - 0.03) * t - sag * 0.55 + (1 - q * q) * 0.02 * t, q * (d + 0.14 - 0.05 * (1 - Math.abs(q))));
+      uv.setXY(i, q * 1.6, t * 2.2);
+    }
+    if (s > 0) flip2(g);
+    g.computeVertexNormals();
+    o.canvas!.push(g);
+    // Front flaps, folded back and tied to the pole side.
+    const f = new THREE.PlaneGeometry(1, 1, 6, 12), fp = f.attributes.position, fu = f.attributes.uv;
+    for (let i = 0; i < fp.count; i++) {
+      const u = fu.getX(i), v = fu.getY(i), y = 0.05 + (h - 0.12) * v, wide = w * (1 - v), fold = 0.34 * (1 - v * 0.75);
+      fp.setXYZ(i, s * (wide - u * fold), y, d + 0.1 + Math.sin(u * 8 + v * 3) * 0.035 + u * 0.05);
+      fu.setXY(i, u * 0.5, v * 2.1);
+    }
+    f.computeVertexNormals();
+    o.canvas!.push(f);
+    for (const z of [-d, 0, d]) {
+      const a = [s * w * 0.98, 0.07, z], b = [s * (w + 0.36), -0.03, z * 1.12];
+      log(o, [b[0], -0.12, b[2]], [b[0] + s * 0.03, 0.07, b[2]], 0.012);
+      o.rope!.push(line(a, b));
+    }
+  }
+  const back = new THREE.BufferGeometry();
+  back.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0.03, -d, w, 0.03, -d, 0, h, -d], 3));
+  back.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 1, 2], 2));
+  back.computeVertexNormals();
+  o.canvas!.push(back);
+  for (const s of [-1, 1]) {
+    o.rope!.push(line([0, h, s * (d + 0.1)], [0, -0.03, s * (d + 1.05)]));
+    log(o, [0, -0.12, s * (d + 1.05)], [0, 0.08, s * (d + 1.09)], 0.012);
+  }
+  // A quilt under, a blanket thrown back, and a roll for the head at the open end.
+  o.quilt!.push(blanket(1.15, 2.1, 0, 0.012, 0.05, 1.1, 0.045));
+  o.plaid!.push(blanket(1.05, 0.62, 0.02, 0.05, -0.72, 1.3, 0.03));
+  o.quilt!.push(pillow(0.52, 0.12, 0.3, 0, 0.1, 0.86));
+  return o;
+}
+function flip2(g: THREE.BufferGeometry) {
+  const ix = g.index!;
+  for (let i = 0; i < ix.count; i += 3) {
+    const t = ix.getX(i);
+    ix.setX(i, ix.getX(i + 1));
+    ix.setX(i + 1, t);
+  }
+}
+const line = (a: number[], b: number[]) => new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...(a as [number, number, number])), new THREE.Vector3(...(b as [number, number, number]))), 1, 0.005, 4);
+/** A plump cushion. */
+function pillow(w: number, h: number, d: number, x: number, y: number, z: number) {
+  const g = new THREE.BoxGeometry(w, h, d, 10, 4, 8), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const ex = p.getX(i) / (w / 2), ez = p.getZ(i) / (d / 2), k = Math.sqrt(Math.max(0, (1 - ex ** 4) * (1 - ez ** 4)));
+    p.setXYZ(i, p.getX(i) * (1 - 0.06 * ez * ez), p.getY(i) * (0.22 + 0.85 * k), p.getZ(i) * (1 - 0.06 * ex * ex));
+  }
+  g.translate(x, y, z).computeVertexNormals();
+  return g;
+}
+const mat = (): Parts => ({ plaid: [blanket(1.9, 1.55, 0, 0, 0)], quilt: [pillow(0.44, 0.13, 0.34, -0.66, 0.085, -0.34)] });
+
 // ----------------------------------------------------------------- flames
 const BILL = `attribute vec2 corner; uniform vec3 uPos; uniform float uTime, uOn; varying vec2 vU;`;
 const FLAME_VERT = `${BILL} void main() { vU = corner; vec3 to = normalize(cameraPosition - uPos); vec3 r = normalize(vec3(to.z, 0., -to.x)); vec3 u = normalize(mix(vec3(0., 1., 0.), cross(to, r), .55));
@@ -219,6 +300,10 @@ export class Builds {
   readonly px = { value: 800 };
   onKnock: () => void = () => {};
   private mats = {} as Record<Mat, THREE.Material>;
+  /** Woven stuff, shared with what people wear. */
+  cloths: Record<string, THREE.Texture> = {};
+  /** Flares up when a log goes on: 1 fading to 0. */
+  flare = 0;
   private pane = new THREE.MeshBasicMaterial({ color: 0x223040, transparent: true, opacity: 0.35, side: THREE.DoubleSide, fog: false });
   private halo: THREE.ShaderMaterial;
   private bigHalo: THREE.ShaderMaterial;
@@ -248,6 +333,9 @@ export class Builds {
       return t;
     };
     const [bark, barkN, thatch, thatchN, plank, floor, stone, stoneN] = await Promise.all([tex('bark', true), tex('bark_n', false), tex('thatch', true), tex('thatch_n', false), tex('plank', true), tex('floor', true), tex('stone', true), tex('stone_n', false)]);
+    const cloth = await Promise.all(['linen', 'plaid', 'knit'].flatMap((n) => [tex(n, true), tex(`${n}_n`, false)]));
+    const [linen, linenN, plaid, plaidN, knit, knitN] = cloth;
+    this.cloths = { linen, linen_n: linenN, plaid, plaid_n: plaidN, knit, knit_n: knitN };
     const m = (key: string, map: THREE.Texture, n: THREE.Texture | null, c: [number, number, number], extra = '') =>
       natural(new THREE.MeshLambertMaterial({ map, normalMap: n, color: new THREE.Color(...c), normalScale: new THREE.Vector2(1.2, 1.2) }), { key: `hut-${key}`, color: extra });
     const moss = 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.09, .12, .035), smoothstep(.52, .8, nNoise(vWP.xz * 1.6 + vWP.y)) * smoothstep(.35, .8, vWN.y) * .55);';
@@ -255,9 +343,16 @@ export class Builds {
       bark: m('bark', bark, barkN, [1.25, 1.05, 0.85], 'diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(.34)) * vec3(1.2, .98, .76), .6);'),
       cut: m('cut', floor, null, [1.05, 0.95, 0.8]), plank: m('plank', plank, null, [1.9, 1.65, 1.35]), floor: m('floor', floor, null, [0.62, 0.55, 0.47]),
       stone: m('stone', stone, stoneN, [0.85, 0.83, 0.78], moss), thatch: m('thatch', thatch, thatchN, [2.4, 1.85, 1.15], moss), glass: this.pane,
+      canvas: natural(new THREE.MeshLambertMaterial({ map: linen, normalMap: linenN, color: new THREE.Color(1.5, 1.24, 0.84), side: THREE.DoubleSide }), {
+        // Lit from within by its own small lamp after dark.
+        key: 'canvas', light: 'outgoingLight += diffuseColor.rgb * vec3(1., .5, .18) * uNight * .34 + diffuseColor.rgb * uSunColor * .035;',
+      }),
+      plaid: natural(new THREE.MeshLambertMaterial({ map: plaid, normalMap: plaidN, color: new THREE.Color(1.1, 0.62, 0.42), side: THREE.DoubleSide }), { key: 'plaid' }),
+      quilt: natural(new THREE.MeshLambertMaterial({ map: knit, normalMap: knitN, color: new THREE.Color(0.8, 0.72, 0.56), side: THREE.DoubleSide }), { key: 'quilt' }),
+      rope: natural(new THREE.MeshLambertMaterial({ color: 0x9a8a6a }), { key: 'rope' }),
     };
-    this.geo.set('cabin', this.merge(cabin())).set('round', this.merge(roundhouse())).set('fire', this.merge(campfire()));
-    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple', ...FINDS.map((f) => f.prop)].map(async (n) => {
+    this.geo.set('cabin', this.merge(cabin())).set('round', this.merge(roundhouse())).set('fire', this.merge(campfire())).set('tent', this.merge(tent())).set('mat', this.merge(mat()));
+    await Promise.all(['lantern', 'firepit', 'bed', 'table', 'stool', 'barrel', 'bench', 'basket', 'apple', 'sofa', 'pillows', 'hat', 'can', 'pot', 'hatchet', ...FINDS.map((f) => f.prop)].map(async (n) => {
       const gltf = await loader.loadAsync(`${ASSETS}${n}.glb`);
       const g = new THREE.Group(), box3 = new THREE.Box3();
       gltf.scene.updateMatrixWorld(true);
@@ -265,7 +360,7 @@ export class Builds {
         const src = o as THREE.Mesh;
         if (!src.isMesh) return;
         const old = src.material as THREE.MeshStandardMaterial, glass = /glass/.test(old.name);
-        const mat = glass ? this.pane : natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap }), { key: 'camp' });
+        const mat = glass ? this.pane : natural(new THREE.MeshLambertMaterial({ map: old.map, normalMap: old.normalMap, color: n === 'pillows' ? 0xa8998a : 0xffffff }), { key: 'camp' });
         const me = new THREE.Mesh(unpack(src), mat);
         me.castShadow = me.receiveShadow = !glass;
         me.geometry.computeBoundingBox();
@@ -292,11 +387,12 @@ export class Builds {
     const root = new THREE.Group();
     const parts: Live['parts'] = [];
     const g = this.geo.get(kind);
-    const stage: Record<Mat, number> = { stone: 0, floor: 0.2, bark: 0.25, cut: 0.25, plank: 0.55, glass: 0.62, thatch: 0.72 };
+    const stage: Record<Mat, number> = { stone: 0, floor: 0.2, bark: 0.25, cut: 0.25, plank: 0.55, glass: 0.62, thatch: 0.72, canvas: 0.3, rope: 0.6, plaid: 0.8, quilt: 0.75 };
     if (g) for (const k of Object.keys(g) as Mat[]) {
       const me = new THREE.Mesh(g[k]!, this.mats[k]);
       me.castShadow = me.receiveShadow = k !== 'glass';
       root.add(me);
+      if (kind === 'mat') me.userData.drape = true;
       parts.push({ o: me, stage: stage[k], roof: k === 'thatch' });
     }
     const add = (n: string, x: number, y: number, z: number, yaw = 0, s = 1, st = 0.85) => {
@@ -310,20 +406,30 @@ export class Builds {
     let lamp: THREE.Vector3 | undefined;
     if (kind === 'cabin') {
       add('bed', -1.05, FLOOR, -D + 0.68);
-      add('table', 1.55, FLOOR, 0.35, Math.PI / 2);
-      add('stool', 1.0, FLOOR, 0.5, 0.4, 1.5);
-      add('basket', 1.65, FLOOR, -1.9);
-      add('lantern', 1.55, FLOOR + 0.53, 0.05, 0.5, 0.7);
-      add('boombox', 1.6, FLOOR + 0.53, 0.52, -Math.PI / 2, 0.58);
+      // Nothing fancy: a wooden settle along one wall, a blanket on the boards to sprawl on.
+      add('sofa', W - 0.5, FLOOR, 0.55, -Math.PI / 2, 0.8);
+      add('pillows', W - 0.42, FLOOR + 0.45, 1.22, -Math.PI / 2 + 0.3, 0.62);
+      add('table', 1.6, FLOOR, -1.12, Math.PI / 2);
+      add('basket', 0.42, FLOOR, -2.02);
+      add('lantern', 1.6, FLOOR + 0.53, -1.36, 0.5, 0.7);
+      add('boombox', 1.64, FLOOR + 0.53, -0.95, -Math.PI / 2, 0.58);
+      add('pillows', -1.72, FLOOR, 0.72, Math.PI / 2, 0.8);
+      this.lay(root, parts, 'plaid', blanket(1.95, 1.4, -0.72, FLOOR + 0.002, 0.72));
       add('barrel', -W + 0.35, FLOOR, D + 0.6, 0, 0.85);
-      lamp = new THREE.Vector3(1.55, FLOOR + 0.7, 0.05);
+      lamp = new THREE.Vector3(1.6, FLOOR + 0.7, -1.36);
     } else if (kind === 'round') {
       add('bed', 0, FLOOR, -1.45);
       add('stool', 1.35, FLOOR, 0.2, 1, 1.6);
       add('lantern', 1.35, FLOOR + 0.28, 0.2, 0.3, 0.85);
       add('barrel', -1.55, FLOOR, 0.35, 0, 0.8);
+      this.lay(root, parts, 'plaid', blanket(1.6, 1.15, 0.05, FLOOR + 0.002, 0.45));
       lamp = new THREE.Vector3(1.35, FLOOR + 0.48, 0.2);
-    } else if (kind === 'fire') add('firepit', 0, -0.04, 0, 0, 0.8, 0);
+    } else if (kind === 'tent') {
+      add('lantern', 0.42, 0.02, 1.5, 0.5, 0.8);
+      add('pot', -0.6, 0, 1.62, 0.7, 0.8);
+      lamp = new THREE.Vector3(0.42, 0.2, 1.5);
+    } else if (kind === 'mat') add('basket', 0.72, 0, -0.52, 0.4, 0.62);
+    else if (kind === 'fire') add('firepit', 0, -0.04, 0, 0, 0.8, 0);
     else if (kind === 'lantern') {
       const post: Parts = {};
       log(post, [0, -0.3, 0], [0, 1.55, 0], 0.055);
@@ -348,6 +454,12 @@ export class Builds {
     return { root, parts, lamp, glow };
   }
 
+  private lay(root: THREE.Group, parts: Live['parts'], k: Mat, g: THREE.BufferGeometry) {
+    const o = new THREE.Mesh(g, this.mats[k]);
+    o.receiveShadow = true;
+    root.add(o);
+    parts.push({ o, stage: 0.85, roof: false });
+  }
   /** Height a build sits at: clear of the highest ground under it. */
   private seat(kind: BuildKind, x: number, z: number, rot: number) {
     if (!isHut(kind)) return heightAt(x, z);
@@ -366,6 +478,18 @@ export class Builds {
       made.root.rotation.y = s.rot;
       const live: Live = { save: s, y, t: Date.now() - s.made < 1500 ? 0 : 1, ...made };
       made.root.updateMatrixWorld(true);
+      // Blankets follow the ground they lie on.
+      made.root.traverse((o) => {
+        const me = o as THREE.Mesh;
+        if (!me.userData.drape) return;
+        const g = me.geometry.clone(), p = g.attributes.position, v = new THREE.Vector3();
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i).applyMatrix4(me.matrixWorld);
+          p.setY(i, p.getY(i) + heightAt(v.x, v.z) - y + 0.025);
+        }
+        g.computeVertexNormals();
+        me.geometry = g;
+      });
       if (live.lamp) live.lamp = live.lamp.clone().applyMatrix4(made.root.matrixWorld);
       if (s.kind === 'fire') {
         const pos = new THREE.Vector3(s.x, y + 0.2, s.z), on = { value: 1 };
@@ -402,6 +526,7 @@ export class Builds {
     const night = U.uNight.value, dark = Math.max(night, U.uWet.value * 0.4);
     this.pane.color.setRGB(0.05 + 2.3 * dark, 0.07 + 1.1 * dark, 0.1 + 0.32 * dark);
     this.pane.opacity = 0.3 + 0.5 * night;
+    this.flare = Math.max(0, this.flare - dt / 9);
     let fire: Live | null = null, lamp: Live | null = null, fd = 45, ld = this.carry ? 3 : 40;
     for (const l of this.list) {
       if (l.t < 1) {
@@ -424,7 +549,7 @@ export class Builds {
       const d = Math.hypot(l.save.x - p.x, l.save.z - p.z);
       if (l.fire) {
         // Rain damps a fire, it never puts it out.
-        l.fire.on.value = l.t * (1 - U.uWet.value * 0.3);
+        l.fire.on.value = l.t * (1 - U.uWet.value * 0.3) * (1 + (l === this.fed ? this.flare * 0.45 : 0));
         if (d < fd) { fd = d; fire = l; }
       }
       const dl = isHut(l.save.kind) ? d * 0.5 : d; // a lit doorway matters more than a lamp post
@@ -443,6 +568,16 @@ export class Builds {
     this.fireAt = f ? f.pos : null;
     /** 0..1, how loud the nearest fire is. */
     this.fireNear = f ? Math.max(0, 1 - fd / 11) : 0;
+  }
+  /** The fire that was last given a log. */
+  fed: Live | null = null;
+  /** A stick with bark on it, lying along z from the hand. */
+  stick(len: number, r: number) {
+    const g = new THREE.Group(), p: Parts = {};
+    log(p, [0, 0, -0.1], [0, 0, len], r);
+    const m = this.merge(p);
+    for (const k of ['bark', 'cut'] as const) g.add(new THREE.Mesh(m[k]!, this.mats[k]));
+    return g;
   }
   fireNear = 0;
   fireAt: THREE.Vector3 | null = null;
@@ -504,7 +639,7 @@ export class Builds {
           if (Math.abs(a) > DOOR + 0.1) put(a, D, 0.17);
         }
         for (let b = -D; b <= D + 0.01; b += 0.278) for (const q of [-W, W]) put(q, b, 0.17);
-        put(-1.6, -D + 0.68, 0.45); put(-0.6, -D + 0.68, 0.45); put(1.6, 0.35, 0.35);
+        put(-1.6, -D + 0.68, 0.45); put(-0.6, -D + 0.68, 0.45); put(1.6, -1.12, 0.35); put(1.7, -0.15, 0.36); put(1.7, 0.55, 0.36); put(1.7, 1.25, 0.36); put(0.42, -2.02, 0.2);
         for (const q of [-1, 1]) put(q * (W - 0.15), D + PORCH - 0.05, 0.12);
       } else if (kind === 'round') {
         for (let a = 0.42; a < 5.87; a += 0.11) put(Math.sin(a) * (RR + 0.17), Math.cos(a) * (RR + 0.17), 0.2);
@@ -512,14 +647,17 @@ export class Builds {
       } else if (kind === 'fire') {
         put(0, 0, 0.62);
         for (const a of [0, 2.1, -2.1]) for (const k of [-0.5, 0, 0.5]) put(Math.sin(a) * 2.15 + Math.cos(a) * k, Math.cos(a) * 2.15 - Math.sin(a) * k, 0.18);
-      } else put(0, 0, kind === 'lantern' ? 0.07 : kind === 'bench' ? 0.45 : 0.35);
+      } else if (kind === 'tent') {
+        for (let b = -1.2; b <= 1.21; b += 0.24) for (const q of [-1, 1]) put(q * 0.95, b, 0.2);
+        for (let a = -0.7; a <= 0.71; a += 0.24) put(a, -1.2, 0.18);
+      } else if (kind !== 'mat') put(0, 0, kind === 'lantern' ? 0.07 : kind === 'bench' ? 0.45 : 0.35);
     }
     return o;
   }
   /** Rough footprints for trees, plants and animals to keep out of: [x, z, radius]. */
   footprints(): [number, number, number][] {
     return this.list.map((l) => {
-      const f = l.save.kind === 'cabin' ? 0.7 : 0, r = isHut(l.save.kind) ? 3.6 : l.save.kind === 'fire' ? 2.5 : 0.5;
+      const f = l.save.kind === 'cabin' ? 0.7 : 0, r = isHut(l.save.kind) ? 3.6 : l.save.kind === 'fire' ? 2.5 : l.save.kind === 'tent' ? 1.7 : l.save.kind === 'mat' ? 1.15 : 0.5;
       return [l.save.x + Math.sin(l.save.rot) * f, l.save.z + Math.cos(l.save.rot) * f, r];
     });
   }

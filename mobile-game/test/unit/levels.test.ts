@@ -4,9 +4,9 @@ import { LEVELS, cap, opensAt, progress, rise } from '../../src/levels';
 
 const lived = (s: Save, m: number) => ({ ...s, lived: m * 60 });
 describe('settling in', () => {
-  it('starts with a lantern and nothing else', () => {
+  it('starts with a lantern and a blanket, nothing else', () => {
     const s = freshSave();
-    expect(BUILD_KINDS.filter((k) => cap(k, s.level) > 0)).toEqual(['lantern']);
+    expect(BUILD_KINDS.filter((k) => cap(k, s.level) > 0)).toEqual(['lantern', 'mat']);
   });
   it('needs both time and deeds', () => {
     const s = freshSave();

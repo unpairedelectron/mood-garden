@@ -3,6 +3,7 @@ import '@fontsource/cormorant-garamond/400-italic.css';
 import '@fontsource-variable/inter';
 import './style.css';
 import type { Animal } from './animals';
+import { CLASH, DYES, DYE_CSS, FACES, HEADS, NECKS, WEAR_NAMES, tidyWear } from './wearing';
 import { AudioEngine } from './audio';
 import { addShot, allShots, clearShots, dropShot, type Shot } from './album';
 import { BUILD_BY_KIND } from './builds';
@@ -54,7 +55,7 @@ ui.innerHTML = `
   <div class="needle" id="needle"><i></i><span></span></div>
   <div class="tune" id="tune" role="status"></div>
   <div class="rise" id="rise" role="status"></div>
-  <div class="choose" id="choose" role="dialog" aria-label="Choose who you are"><p>Who will you be?</p><h2 id="whoName"></h2><span id="whoAbout"></span><div class="faces" id="faces">${PEOPLE.map((q) => `<button data-who="${q.id}" aria-label="${q.name}"><img src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><b>${q.name}</b></button>`).join('')}</div><button class="cta" id="whoYes">Walk as Mira</button></div>
+  <div class="choose" id="choose" role="dialog" aria-label="Choose who you are"><p>Who will you be?</p><h2 id="whoName"></h2><span id="whoAbout"></span><div class="faces" id="faces">${PEOPLE.map((q) => `<button data-who="${q.id}" aria-label="${q.name}"><img src="${import.meta.env.BASE_URL}assets/people/${q.id}.webp" alt="" /><b>${q.name}</b></button>`).join('')}</div><div class="wear" id="wear"></div><div class="row"><button class="ghost" id="wearBtn" aria-expanded="false">Something to wear</button><button class="cta" id="whoYes">Walk as Mira</button></div></div>
   <div class="coach" id="coach"></div>
   <div class="caption" id="caption"></div>
   <div class="toast" id="toast"></div>
@@ -184,7 +185,32 @@ async function pick(id: PersonId) {
   settled = true;
   $('#choose').classList.remove('is-busy');
 }
-function chooser() {
+/** Headphones, a shawl, a hat: whatever they feel like. */
+function wardrobe() {
+  const w = save.wear, no = CLASH[picking] ?? [];
+  const row = (slot: 'head' | 'neck' | 'face', name: string, list: readonly string[]) => `<div><small>${name}</small><p>${list.filter((q) => !no.includes(q)).map((q) => `<button data-slot="${slot}" data-v="${q}" class="${w[slot] === q || (q === 'none' && no.includes(w[slot])) ? 'is-on' : ''}">${WEAR_NAMES[q]}</button>`).join('')}</p></div>`;
+  $('#wear').innerHTML = row('head', 'Head', HEADS) + row('neck', 'Shoulders', NECKS) + row('face', 'Face', FACES)
+    + `<div><small>Wool</small><p>${DYES.map((d) => `<button data-slot="dye" data-v="${d}" class="dye ${w.dye === d ? 'is-on' : ''}" style="--dye:${DYE_CSS[d]}" aria-label="${WEAR_NAMES[d]}"></button>`).join('')}</p></div>`;
+}
+function wearing(on: boolean) {
+  $('#choose').classList.toggle('is-wear', on);
+  $('#wearBtn').setAttribute('aria-expanded', String(on));
+  $('#wearBtn').textContent = on ? 'Back to faces' : 'Something to wear';
+  if (on) wardrobe();
+}
+$('#wearBtn').addEventListener('click', () => {
+  audio.ui('click');
+  wearing(!$('#choose').classList.contains('is-wear'));
+});
+$('#wear').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
+  if (!b) return;
+  audio.rustle();
+  world.dress(tidyWear({ ...save.wear, [b.dataset.slot!]: b.dataset.v }));
+  wardrobe();
+});
+function chooser(wear = false) {
+  wearing(wear);
   closeSheet();
   setViews(false);
   ui.classList.add('is-choosing');
@@ -361,6 +387,7 @@ function menuSheet() {
       <button data-go="photo"><strong>Photo</strong><span>Pick the light and take a picture</span></button>
       <button data-go="keeps"><strong>Keepsakes</strong><span>${save.finds.length} of ${FINDS.length} found, ready to use</span></button>
       <button data-go="who"><strong>${save.who ? PERSON[save.who].name : 'You'}</strong><span>Change who you walk as</span></button>
+      <button data-go="wear"><strong>Wardrobe</strong><span>Headphones, shawls and hats</span></button>
       <button data-go="guide"><strong>Field guide</strong><span>${Object.keys(save.guide).length} of ${GUIDE.length} photographed, and your album</span></button>
       <button data-go="film" ${save.trees.length > 2 ? '' : 'disabled'}><strong>Watch it grow</strong><span>${save.trees.length > 2 ? 'Your whole forest, from the first tree' : 'Needs three trees'}</span></button>
       <button data-go="year"><strong>Your year</strong><span>What you have felt, month by month</span></button>
@@ -384,6 +411,7 @@ function menuSheet() {
       if (b.dataset.go === 'year') yearSheet();
       else if (b.dataset.go === 'map') realmSheet();
       else if (b.dataset.go === 'keeps') keepsakes();
+      else if (b.dataset.go === 'wear') world.visiting ? toast('You can change once you are home.', true) : chooser(true);
       else if (b.dataset.go === 'who') world.visiting ? toast('You can change once you are home.', true) : chooser();
       else if (b.dataset.go === 'settings') settingsSheet();
       else if (b.dataset.go === 'guide') void guideSheet();
@@ -645,7 +673,9 @@ function showActions(list: Action[]) {
   const box = $('#actions');
   box.innerHTML = list.map((a, i) => `<button class="${i ? '' : 'is-main'}" data-act="${a.id}">${esc(a.label)}</button>`).join('');
   box.classList.toggle('is-on', list.length > 0);
+  ui.style.setProperty('--acts', `${list.length ? box.offsetHeight + 12 : 0}px`);
   ui.classList.toggle('is-boat', world.boat.aboard);
+  ui.classList.toggle('is-seated', !!world.seat);
 }
 const tags = new Map<string, HTMLElement>();
 function showLabels(list: Label[]) {
@@ -662,7 +692,8 @@ function showLabels(list: Label[]) {
       $('#labels').append(el);
       tags.set(l.id, el);
     }
-    el.className = `tag tag--${l.kind}`;
+    el.className = `tag tag--${l.kind}${l.fill !== undefined ? ' has-fill' : ''}`;
+    if (l.fill !== undefined) el.style.setProperty('--fill', l.fill.toFixed(2));
     if (el.children[0].textContent !== l.text) el.children[0].textContent = l.text;
     if (el.children[1].textContent !== l.sub) el.children[1].textContent = l.sub;
     el.style.opacity = String(l.alpha);
@@ -725,7 +756,7 @@ function settingsSheet() {
     <p class="sheet__tip" id="dataMsg" role="status"></p>
     <div class="row"><button class="ghost" id="privacy">Privacy</button><button class="ghost" id="licences">Credits</button></div>
     <div class="row"><button class="ghost" id="back">Back</button><button class="ghost" id="resetBtn">Erase everything</button></div>
-    <p class="credit">Mood Garden ${__VERSION__}</p>`);
+    <p class="credit">Mood Garden: Quiet Forest ${__VERSION__}</p>`);
   sheet.querySelector('#backup')!.addEventListener('click', () => {
     world.store();
     void saveFile(new File([JSON.stringify(save)], `mood-garden-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' }));
@@ -813,7 +844,7 @@ function privacySheet() {
 function creditsSheet() {
   openSheet(`
     <h2>Credits</h2>
-    <p class="prose">Trees, plants, stones, ground, skies furniture and keepsakes are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
+    <p class="prose">Trees, plants, stones, ground, skies, furniture, cloth and keepsakes are scans and photographs from Poly Haven, released under CC0. Deer, stag and fox began as CC0 models by Quaternius.</p>
     <p class="prose">The people are from the Microsoft Rocketbox avatar library, © 2020 Microsoft, under the MIT License below, with new expressions, colours and light.</p>
     <p class="prose">Piano, harp, flute, cello and marimba are from VSCO 2 Community Edition by Versilian Studios, CC0. The fire was recorded by ezwa and the summer night by Lisa Redfern, both in the public domain; birds by kvgarlic, stream by gluckose and wind by felix.blume, all CC0.</p>
     <p class="prose">Set in Cormorant Garamond by Christian Thalmann and Inter by Rasmus Andersson, both under the SIL Open Font License 1.1.</p>
@@ -1050,6 +1081,7 @@ window.setInterval(() => {
   const at = v ? v.peer || 'alone' : '';
   const place = at || friends.me;
   world.friends = world.active ? friends.friends.filter((f) => f.at === place && (at !== 'alone')) : [];
+  friends.pose = world.posture();
   if (world.active) friends.update((now - beat) / 1000, save, at === 'alone' ? '' : at, world.pos.x, world.pos.z);
   beat = now;
 }, 100);

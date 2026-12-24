@@ -788,6 +788,32 @@ export class Forest {
     return o;
   }
 
+  /** One flower on its own, to hold in a hand. */
+  sample(kind: string): THREE.Object3D {
+    const g = new THREE.Group(), set = this.kinds.get(kind)?.[0] ?? [];
+    for (const im of set) {
+      const one = new THREE.InstancedMesh(im.geometry, im.material, 1);
+      one.setMatrixAt(0, new THREE.Matrix4());
+      one.frustumCulled = false;
+      g.add(one);
+    }
+    return g;
+  }
+  /** The nearest flower growing within reach. */
+  flowerNear(trees: TreeSave[], x: number, z: number, max: number): { x: number; z: number; kind: string } | null {
+    let best: { x: number; z: number; kind: string } | null = null;
+    const look = (q: Prop) => {
+      const d = Math.hypot(q.x - x, q.z - z);
+      if (d < max && /flower|dandel|celand|periw/.test(q.kind) && !this.clear.some(([a, b, r]) => Math.hypot(q.x - a, q.z - b) < r)) {
+        max = d;
+        best = { x: q.x, z: q.z, kind: q.kind };
+      }
+    };
+    for (const q of this.props) look(q);
+    for (const t of trees) if (Math.hypot(t.x - x, t.z - z) < 8) this.undergrowth(t, (q, s) => s > 0.4 && look(q));
+    return best;
+  }
+
   /** A scanned stone, for building cairns. */
   stone(): { geometry: THREE.BufferGeometry; material: THREE.Material } {
     const im = this.kinds.get('rock_07')![0][0];

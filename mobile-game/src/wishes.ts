@@ -3,7 +3,7 @@
 
 import type { Save } from './state';
 
-export type Deed = 'plant' | 'photo' | 'animal' | 'sit' | 'breathe' | 'row' | 'water' | 'lookout' | 'feed' | 'sunrise' | 'night' | 'above' | 'far' | 'sleep' | 'walk';
+export type Deed = 'plant' | 'photo' | 'animal' | 'sit' | 'breathe' | 'row' | 'water' | 'lookout' | 'feed' | 'sunrise' | 'night' | 'above' | 'far' | 'sleep' | 'walk' | 'talk' | 'help' | 'sneak' | 'stroke' | 'tend' | 'smell' | 'toast' | 'stars';
 interface Wish { id: Deed; text: string; when?: (s: Save, grown: number) => boolean }
 const has = (...k: string[]) => (s: Save) => s.builds.some((b) => k.includes(b.kind));
 const WISHES: Wish[] = [
@@ -17,11 +17,18 @@ const WISHES: Wish[] = [
   { id: 'far', text: 'Visit a glade you do not hold yet', when: (s) => s.glades.length < 9 },
   { id: 'animal', text: 'Photograph an animal', when: (_s, g) => g >= 2 },
   { id: 'feed', text: 'Offer an apple to an animal', when: (_s, g) => g >= 8 },
+  { id: 'sneak', text: 'Creep up on an animal without startling it', when: (_s, g) => g >= 2 },
+  { id: 'talk', text: 'Talk with someone you meet' },
+  { id: 'help', text: 'Do someone a small favour' },
+  { id: 'tend', text: 'Look after a tree: water it, or rest a hand on it' },
+  { id: 'smell', text: 'Stop and smell the flowers' },
+  { id: 'toast', text: 'Toast bread over a fire', when: has('fire') },
+  { id: 'stars', text: 'Lie back and look at the sky' },
   { id: 'night', text: 'Be out under the stars' },
   { id: 'sunrise', text: 'Watch the sun come up' },
   { id: 'sit', text: 'Sit by a fire', when: has('fire') },
   { id: 'breathe', text: 'Breathe with the fire for a minute', when: has('fire') },
-  { id: 'sleep', text: 'Sleep in a hut till morning', when: has('cabin', 'round') },
+  { id: 'sleep', text: 'Sleep till morning', when: has('cabin', 'round', 'tent') },
 ];
 const TEXT = Object.fromEntries(WISHES.map((w) => [w.id, w.text])) as Record<Deed, string>;
 export const wishText = (d: Deed) => TEXT[d] ?? '';

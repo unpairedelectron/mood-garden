@@ -41,10 +41,11 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 6. **Look at it from anywhere.** The camera button offers Eyes (walking), Behind, Side, Sky and Top, plus Circle, which
    drifts slowly round. All of them work in photo mode too.
 7. **Settle in.** Nine levels, from Newcomer to Heart of the Forest, each needing some time in the forest and a few small
-   deeds (`src/levels.ts`). A lantern can be built at once, a campfire after about four minutes, a cabin after about 25, and
+   deeds (`src/levels.ts`). A lantern and a blanket can be put out at once, a campfire and a tent after about four minutes, a cabin after about 25, and
    the last level takes about four hours. Forests from before levels keep everything they could already build.
-   In a cabin you can lie down and sleep till morning, sit, or play music. By a fire at night, others may come and sit
-   with you and play; there are ten tunes, dealt like a shuffled deck so the next is always different.
+   In a cabin you can sit on the sofa or the floor, lie on the rug, sleep till morning or play music. A tent or a blanket
+   does for a night outside, and standing still anywhere lets you sit or lie down in the grass. By a fire at night, others
+   may come and sit with you: talk (`src/talk.ts`), toast bread, add a log, warm your hands, have something hot. They also play; there are ten tunes, dealt like a shuffled deck so the next is always different.
 8. **Claim the land.** The forest has nine glades. Grow three trees in one, walk to its cairn and it is yours for
    good: a flag, room for ten more trees, and a keepsake hidden in the grass. The camera comes back down to you by itself.
    Nobody can take land from anyone.
@@ -53,12 +54,22 @@ phones: left stick to walk, drag to look, pinch to rise above the trees, twist t
 9. **Visit friends.** Set your forest to Open and people viewing the same hosted page can walk in it with you and
    wave. Or swap forest codes, which work anywhere. Visitors cannot change anything.
 
-10. **Make friends with the animals.** Offer an apple and keep still. After two, name them; after four, they walk with you.
+10. **Make friends with the animals.** Creep up from behind while they graze and stop when they look up, then hold out an
+    apple. Trust grows from wild to friend: at two you can name them and they eat from your hand, at three they let you stroke
+    them, at four they walk with you.
 11. **Take the boat out** from the jetty on the pond.
 12. **Look up.** Rainbows after rain, shooting stars, and the northern lights on some clear nights.
 13. **Fill the field guide.** Seventeen pages, each filled by photographing the real thing in your forest. Pictures are
     kept in an album on the device.
 14. **Three small wishes a day** (tap the tree count). All three earn a sky lantern to release after dark. No streaks.
+
+15. **Meet people.** By day someone may stroll through. Say hello, talk, walk together, or do them a small favour. They
+    remember you (`src/doings.ts`).
+16. **Look after things.** Water a young tree, lay a hand on an old one, stop to smell a flower.
+17. **Wear what you like.** Headphones (which play anywhere), a knitted hat, a sun hat, a flower crown, glasses, a shawl or a
+    scarf in four colours (`src/wearing.ts`, `src/wear.ts`). Friends see it too.
+
+Nobody runs: a walk is about 1 metre a second, creeping half that.
 
 From the menu: **Watch it grow** plays your forest from its first tree as a short film you can share where the device can
 record it. By a fire, **Breathe** guides a slow minute. **Memory walk** leads you past what you planted, oldest first. **Photo** lets you pick the hour,
@@ -169,6 +180,9 @@ dandelion_01, celandine_01, periwinkle_plant, rock_07, rock_moss_set_01, tree_st
 grass_medium_01, grass_medium_02, food_apple_01 and the camp furniture; textures forrest_ground_01, forest_leaves_03, leaves_forest_ground,
 forest_ground_04; skies kloofendal_misty_morning, kloofendal_48d_partly_cloudy, kloofendal_overcast,
 belfast_sunset, qwantani_moon_noon (pure sky versions).
+
+Sofa, cushions, hats and tools, Poly Haven, CC0: painted_wooden_sofa, throw_pillows_01, fishermans_hat, watering_can_metal_01,
+pot_enamel_01, hatchet; cloth knitted_fleece, rough_linen, wool_boucle.
 
 Keepsakes, Poly Haven, CC0. People: Microsoft Rocketbox Avatar Library, © 2020 Microsoft, MIT License (full text in the
 game under Settings, Credits). Instruments: VSCO 2 Community Edition, Versilian Studios, CC0. Fire (ezwa) and summer night

@@ -10,10 +10,13 @@ import { PERSON, type PersonDef, type PersonId } from './cast';
 
 const ASSETS = `${import.meta.env.BASE_URL}assets/people/`;
 
-export type Pose = 'stand' | 'sit' | 'sway' | 'crouch' | 'sleep';
-type Clip = 'walk' | 'stroll' | 'run' | 'idle' | 'look' | 'stretch' | 'yawn' | 'crouch' | 'sit' | 'sitlook' | 'sway';
+export type Pose = 'stand' | 'sit' | 'sway' | 'crouch' | 'sleep' | 'floor';
+/** Something the hands are busy with. */
+export type Task = 'offer' | 'warm' | 'mug' | 'stick' | 'pour' | 'smell' | 'carry';
+export type Gesture = 'talk' | 'listen' | 'wave' | 'laugh';
+type Clip = 'walk' | 'stroll' | 'idle' | 'look' | 'stretch' | 'yawn' | 'crouch' | 'sit' | 'sitlook' | 'sway' | 'sittalk';
 /** Ground covered by one second of each gait, measured from the planted foot. */
-const PACE = { f: { stroll: 0.93, walk: 1.22, run: 2.43 }, m: { stroll: 0.69, walk: 1.01, run: 2.53 } };
+const PACE = { f: { stroll: 0.93, walk: 1.22 }, m: { stroll: 0.69, walk: 1.01 } };
 
 // ------------------------------------------------------------------ skin
 /** Soft light from beside the camera, so a face is never lost in the shade. */
@@ -77,7 +80,15 @@ function dress(root: THREE.Object3D) {
 
 // ---------------------------------------------------------------- a person
 const Q = new THREE.Quaternion(), P = new THREE.Vector3(), P2 = new THREE.Vector3(), P3 = new THREE.Vector3(), E = new THREE.Euler();
-const LOOPS: Clip[] = ['walk', 'stroll', 'run', 'idle', 'crouch', 'sit', 'sway'];
+/** Gestures move only the head, shoulders and arms, so they work standing or sitting. */
+const GESTURES: Gesture[] = ['talk', 'listen', 'wave', 'laugh'];
+const uppers = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>();
+const upper = (c: THREE.AnimationClip) => {
+  let u = uppers.get(c);
+  if (!u) uppers.set(c, (u = new THREE.AnimationClip(`${c.name}-up`, c.duration, c.tracks.filter((t) => /Clavicle|UpperArm|Forearm|Hand|Finger|Neck|Head/.test(t.name)))));
+  return u;
+};
+const LOOPS: Clip[] = ['walk', 'stroll', 'idle', 'crouch', 'sit', 'sway'];
 
 export class Person {
   /** Stands at the feet; turn it with `heading`. */
@@ -101,6 +112,16 @@ export class Person {
   private leadV = 0;
   /** 0 calm, 1 openly smiling. */
   smile = 0;
+  /** 0 upright, 1 bent low and stepping softly. */
+  low = 0;
+  private bent = 0;
+  private crossed = 0;
+  private task: Task | null = null;
+  private item: THREE.Object3D | null = null;
+  private busyHands = 0;
+  private words = 0;
+  private up: { a: THREE.AnimationAction; t: number; len: number } | null = null;
+  private ups = {} as Record<Gesture, THREE.AnimationAction>;
   /** Eyes closed, resting or listening. */
   dozing = false;
   readonly def: PersonDef;
@@ -130,6 +151,10 @@ export class Person {
     this.root.add(body);
     this.mixer = new THREE.AnimationMixer(body);
     for (const c of clips) {
+      if ((GESTURES as string[]).includes(c.name)) {
+        this.ups[c.name as Gesture] = this.mixer.clipAction(upper(c));
+        continue;
+      }
       const n = c.name as Clip, a = this.mixer.clipAction(c);
       a.setEffectiveWeight(0).play();
       a.time = LOOPS.includes(n) ? Math.random() * c.duration : 0;
@@ -143,7 +168,7 @@ export class Person {
       if (m.isMesh && m.morphTargetInfluences) this.faces.push(m);
     });
     this.head = this.bones.Head;
-    for (const n of ['Neck', 'Head', 'LEye', 'REye', 'L_UpperArm', 'L_Forearm', 'R_UpperArm', 'R_Forearm', 'L_Hand', 'R_Hand', 'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot']) if (this.bones[n]) this.rest.set(this.bones[n], this.bones[n].quaternion.clone());
+    for (const n of ['Neck', 'Head', 'LEye', 'REye', 'L_UpperArm', 'L_Forearm', 'R_UpperArm', 'R_Forearm', 'L_Hand', 'R_Hand', 'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot', 'Spine', 'Spine1', 'Spine2']) if (this.bones[n]) this.rest.set(this.bones[n], this.bones[n].quaternion.clone());
     this.update(0, 0);
   }
   /** Stand quietly, attention on whoever is looking. */
@@ -152,10 +177,43 @@ export class Person {
     if (this.once && this.once.clip !== 'stretch') this.once = null;
   }
   /** Play something once, unless walking. */
-  act(clip: 'look' | 'stretch' | 'yawn' | 'sitlook') {
+  act(clip: 'look' | 'stretch' | 'yawn' | 'sitlook' | 'sittalk') {
     if (!this.acts[clip]) return;
     this.once = { clip, t: 0, len: this.acts[clip].getClip().duration };
     this.acts[clip].time = 0;
+  }
+  /** Move the arms and head once, whatever the legs are doing. */
+  gesture(g: Gesture, secs = 99) {
+    const a = this.ups[g];
+    if (!a) return;
+    if (this.up && this.up.a !== a) this.up.a.stop();
+    a.reset().setEffectiveWeight(0).play();
+    this.up = { a, t: 0, len: Math.min(secs, a.getClip().duration - 0.05) };
+  }
+  /** Say something: the mouth moves for a while. */
+  speak(secs: number) {
+    this.words = secs;
+    this.gesture('talk', secs + 0.8);
+  }
+  get speaking() {
+    return this.words > 0;
+  }
+  /** Busy the hands with something, or free them with null. */
+  busyWith(task: Task | null, item: THREE.Object3D | null = null) {
+    if (this.item && this.item !== item) this.root.remove(this.item);
+    this.task = task;
+    this.item = item;
+    if (item) this.root.add(item);
+  }
+  get doing() {
+    return this.task;
+  }
+  /** Where the held thing is, in the world. */
+  itemAt(out: THREE.Vector3) {
+    return this.item ? this.item.getWorldPosition(out) : (this.bones.R_Hand.getWorldPosition(out));
+  }
+  bone(name: string) {
+    return this.bones[name];
   }
   hold(what: 'uke' | 'lamp', o: THREE.Object3D | null) {
     if (this[what]) this.root.remove(this[what]!);
@@ -171,7 +229,7 @@ export class Person {
 
   /** How far the captured sitting pose has to sink to meet this seat. */
   private get drop() {
-    return (0.5 - this.top) * Math.min(1, this.w.sit + this.w.sway + (this.w.sitlook ?? 0));
+    return (0.5 - this.top) * Math.min(1, this.w.sit + this.w.sway + (this.w.sitlook ?? 0) + (this.w.sittalk ?? 0));
   }
   /** Lay the body on its back with the head toward local +x, or set it upright. */
   private lay(down: boolean) {
@@ -181,38 +239,40 @@ export class Person {
       b.position.set(-0.95, this.top + 0.1, 0);
     } else {
       b.quaternion.setFromAxisAngle(P.set(1, 0, 0), -this.tilt);
-      b.position.set(0, -this.drop, 0);
+      b.position.set(0, -this.drop - this.bent * 0.2, 0);
     }
   }
 
   update(dt: number, speed: number, soft = 1) {
     this.time += dt;
     this.speed += (speed - this.speed) * Math.min(1, dt * 8);
-    const s = this.speed, pace = PACE[this.def.build], still = this.pose === 'stand' && s < 0.15;
+    const s = this.speed, pace = PACE[this.def.build], still = this.pose === 'stand' && s < 0.15 && !this.task && !this.up && this.low < 0.5;
     const want = {} as Partial<Record<Clip, number>>;
-    if (this.pose === 'sit') want.sit = 1;
+    this.bent += ((this.pose === 'stand' ? this.low : 0) - this.bent) * (dt === 0 ? 1 : Math.min(1, dt * 4));
+    this.crossed += ((this.pose === 'floor' ? 1 : 0) - this.crossed) * (dt === 0 ? 1 : Math.min(1, dt * 5));
+    if (this.pose === 'sit' || this.pose === 'floor') want.sit = 1;
     else if (this.pose === 'sway') want.sway = 1;
     else if (this.pose === 'crouch') want.crouch = 1;
     else if (this.pose === 'sleep') want.idle = 1;
     else {
-      const go = THREE.MathUtils.smoothstep(s, 0.06, 0.45), run = THREE.MathUtils.smoothstep(s, 2.1, 3), brisk = THREE.MathUtils.smoothstep(s, 0.8, 1.4);
+      const go = THREE.MathUtils.smoothstep(s, 0.06, 0.45), brisk = THREE.MathUtils.smoothstep(s, 0.9, 1.5);
       want.idle = 1 - go;
-      want.stroll = go * (1 - run) * (1 - brisk);
-      want.walk = go * (1 - run) * brisk;
-      want.run = go * run;
+      want.stroll = go * (1 - brisk);
+      want.walk = go * brisk;
+      // Nobody runs, not even crossing the whole land seen from the sky.
       // One shared step, so changing pace never tangles the feet.
-      const stride = (k: 'stroll' | 'walk' | 'run') => pace[k] * this.acts[k].getClip().duration;
-      const len = (stride('stroll') * want.stroll + stride('walk') * want.walk + stride('run') * want.run) / Math.max(go, 1e-3);
-      if (go > 0.01) this.gait = (this.gait + (dt * s) / Math.max(0.6, len)) % 1;
-      for (const k of ['stroll', 'walk', 'run'] as const) this.acts[k].time = this.gait * this.acts[k].getClip().duration;
+      const stride = (k: 'stroll' | 'walk') => pace[k] * this.acts[k].getClip().duration;
+      const len = (stride('stroll') * want.stroll + stride('walk') * want.walk) / Math.max(go, 1e-3);
+      if (go > 0.01) this.gait = (this.gait + (dt * Math.min(s, 1.7)) / Math.max(0.6, len)) % 1;
+      for (const k of ['stroll', 'walk'] as const) this.acts[k].time = this.gait * this.acts[k].getClip().duration;
     }
     // Now and then a person standing still looks about or stretches.
-    const seated = this.pose === 'sit';
+    const seated = this.pose === 'sit' || this.pose === 'floor';
     if (still || seated) {
       this.fidget -= dt;
       if (this.fidget < 0 && !this.once) {
         this.fidget = 14 + Math.random() * 18;
-        if (!this.hands && !this.dozing) this.act(seated ? 'sitlook' : Math.random() < 0.7 ? 'look' : Math.random() < 0.6 ? 'stretch' : 'yawn');
+        if (!this.hands && !this.dozing && !this.task && !this.up) this.act(seated ? (Math.random() < 0.7 ? 'sitlook' : 'sittalk') : Math.random() < 0.7 ? 'look' : Math.random() < 0.6 ? 'stretch' : 'yawn');
       }
     } else if (this.once && this.pose !== 'crouch') this.once = null;
     if (this.once) {
@@ -231,7 +291,18 @@ export class Person {
       sum += this.w[k];
     }
     for (const k of Object.keys(this.acts) as Clip[]) this.acts[k].setEffectiveWeight(this.w[k] / (sum || 1));
-    for (const k of ['stroll', 'walk', 'run'] as const) this.acts[k].timeScale = 0;
+    for (const k of ['stroll', 'walk'] as const) this.acts[k].timeScale = 0;
+    if (this.up) {
+      const u = this.up;
+      u.t += dt;
+      const k = Math.min(0.97, u.t / 0.45, Math.max(0, (u.len - u.t) / 0.6));
+      // Outweigh the rest of the body by as much as this share asks for.
+      u.a.setEffectiveWeight(k / (1 - k));
+      if (u.t >= u.len) {
+        u.a.stop();
+        this.up = null;
+      }
+    }
     this.lay(this.pose === 'sleep');
     // Start from the captured pose every frame, so what is added on top never piles up.
     for (const [b, q] of this.rest) b.quaternion.copy(q);
@@ -239,14 +310,17 @@ export class Person {
     for (const [b, q] of this.rest) q.copy(b.quaternion);
     this.root.rotation.y = this.heading;
     this.root.updateMatrixWorld(true);
+    if (this.bent > 0.01) for (const n of ['Spine', 'Spine1'] as const) if (this.bones[n]) this.bend(this.bones[n], 0, 0.24 * this.bent, 0);
     this.neck(dt, soft);
     if (this.pose === 'sleep') this.settle();
-    const drop = this.drop;
-    if (drop > 0.01 && this.pose !== 'sleep') for (const side of ['L', 'R'] as const) {
+    const drop = this.drop + this.bent * 0.2;
+    if (this.crossed > 0.02 && this.pose !== 'sleep') this.cross();
+    else if (drop > 0.01 && this.pose !== 'sleep') for (const side of ['L', 'R'] as const) {
       // Sitting lower or higher than the actor did: keep the soles on the floor.
       const f = this.bones[`${side}_Foot`], keep = f.getWorldQuaternion(new THREE.Quaternion()), to = f.getWorldPosition(new THREE.Vector3());
       to.y += drop;
-      this.limb(side, 'Thigh', 'Calf', 'Foot', to, this.dir(side === 'L' ? 0.12 : -0.12, 1, 0.8), 1);
+      // A knee bends forward when walking low, and up when seated.
+      this.limb(side, 'Thigh', 'Calf', 'Foot', to, this.dir(side === 'L' ? 0.12 : -0.12, this.bent > 0.05 ? 0.1 : 1, this.bent > 0.05 ? 1 : 0.8), 1);
       f.quaternion.copy(f.parent!.getWorldQuaternion(Q).invert().multiply(keep));
       f.updateMatrixWorld(true);
     }
@@ -258,7 +332,8 @@ export class Person {
       const at = (a: number, b: number, c: number) => this.root.localToWorld(new THREE.Vector3(a, b, c));
       hands = [at(0.3 + Math.sin(this.time * 0.8) * 0.02, y + 0.035, z - 0.02), at(-0.19, y + 0.045 + Math.sin(beat) * 0.018, z + 0.035)];
       aim = [this.dir(-0.35, 0.75, 0.55), this.dir(1, -0.42 + Math.sin(beat) * 0.22, 0.12)];
-    } else if (this.lamp) {
+    } else if (this.task) [hands, aim] = this.work();
+    else if (this.lamp) {
       const y = this.root.worldToLocal(this.bones.Pelvis.getWorldPosition(P)).y + 0.1, sway = Math.sin(this.gait * Math.PI * 4) * 0.012 * Math.min(1, s);
       this.lamp.position.set(-0.27, y - 0.33 + sway, 0.33);
       this.lamp.rotation.x = sway * 5;
@@ -268,10 +343,11 @@ export class Person {
     if (hands && this.reach > 0.02) {
       if (hands[0]) this.arm('L', hands[0]);
       if (hands[1]) this.arm('R', hands[1]);
-      if (aim) {
+      if (aim && !this.task) {
         this.point('L', aim[0]);
         this.point('R', aim[1]);
       }
+      if (this.task) this.present();
     }
     if (this.onStep && s > 0.25 && this.pose === 'stand') {
       // A heel lands when the feet are furthest apart.
@@ -281,6 +357,94 @@ export class Person {
       this.lead = d;
     }
     this.face(dt);
+  }
+  /** Where the hands go for what they are doing. */
+  private work(): [[THREE.Vector3 | null, THREE.Vector3 | null], null] {
+    const at = (a: number, b: number, c: number) => this.root.localToWorld(new THREE.Vector3(a, b, c));
+    const chest = this.root.worldToLocal(this.bones.Spine2.getWorldPosition(P)), y = chest.y, z = chest.z, w = Math.sin(this.time * 1.3) * 0.01;
+    switch (this.task) {
+      case 'warm': return [[at(0.15 + w, y - 0.04, z + 0.44), at(-0.15 + w, y - 0.03 + w, z + 0.45)], null];
+      case 'mug': {
+        // A sip now and then.
+        const q = this.time % 8, k = THREE.MathUtils.smoothstep(q, 0.6, 2) * (1 - THREE.MathUtils.smoothstep(q, 3.4, 4.8)), h = this.root.worldToLocal(this.head.getWorldPosition(P2));
+        const cy = y - 0.17 + (h.y - 0.07 - (y - 0.17)) * k, cz = z + 0.3 + (h.z + 0.17 - z - 0.3) * k;
+        this.busyHands = k;
+        return [[at(0.075, cy, cz), at(-0.075, cy, cz)], null];
+      }
+      case 'stick': return [[null, at(-0.17, y - 0.17 + w, z + 0.36)], null];
+      case 'pour': return [[null, at(-0.16, y - 0.12 + w, z + 0.42)], null];
+      case 'carry': return [[null, at(-0.27, y - 0.42, z + 0.12)], null];
+      case 'smell': {
+        const h = this.root.worldToLocal(this.head.getWorldPosition(P2));
+        return [[null, at(h.x - 0.04, h.y - 0.13 + w, h.z + 0.21)], null];
+      }
+      default: return [[null, at(-0.13, y - 0.14 + w, z + 0.47)], null];
+    }
+  }
+  /** Turn the busy hands the right way and put the thing in them. */
+  private present() {
+    const t = this.task!, o = this.item;
+    if (t === 'warm') {
+      this.palm('L', this.dir(0, 0.75, 0.6), this.dir(0, -0.35, 1));
+      this.palm('R', this.dir(0, 0.75, 0.6), this.dir(0, -0.35, 1));
+    } else if (t === 'mug') {
+      this.palm('L', this.dir(-0.35, 0.25, 1), this.dir(-1, 0, -0.3));
+      this.palm('R', this.dir(0.35, 0.25, 1), this.dir(1, 0, -0.3));
+    } else if (t === 'offer') this.palm('R', this.dir(0.1, -0.1, 1), this.dir(0, 1, 0.1));
+    else if (t === 'smell') this.palm('R', this.dir(0.5, 0.75, -0.1), this.dir(0.4, 0, -1));
+    else if (t === 'carry') this.palm('R', this.dir(0, -1, 0.1), this.dir(1, 0, 0));
+    else this.palm('R', this.dir(0.9, -0.1, 0.4), this.dir(0, -1, 0.15));
+    if (!o) return;
+    const hand = this.bones.R_Hand.getWorldPosition(P), knuckle = this.bones.R_Finger2.getWorldPosition(P2);
+    const c = new THREE.Vector3().lerpVectors(hand, knuckle, t === 'offer' ? 0.95 : 0.8);
+    if (t === 'mug') c.add(this.bones.L_Finger2.getWorldPosition(P2)).multiplyScalar(0.5);
+    this.root.worldToLocal(c);
+    if (t === 'offer') c.y += 0.022;
+    else if (t === 'mug') c.y -= 0.045;
+    else if (t === 'stick' || t === 'pour') c.y -= 0.03;
+    o.position.copy(c);
+    o.rotation.set(t === 'mug' ? -this.busyHands * 0.55 : 0, 0, 0);
+  }
+  /** Turn a hand so its fingers lie one way and its palm faces another. */
+  private palm(side: 'L' | 'R', fingers: THREE.Vector3, face: THREE.Vector3) {
+    const H = this.bones[`${side}_Hand`], f2 = this.bones[`${side}_Finger2`], f1 = this.bones[`${side}_Finger1`], f4 = this.bones[`${side}_Finger4`];
+    if (!H || !f2 || !f1 || !f4) return;
+    const frame = (f: THREE.Vector3, n: THREE.Vector3) => {
+      const a = f.clone().normalize(), b = n.clone().addScaledVector(a, -n.dot(a)).normalize();
+      return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, b, a.clone().cross(b)));
+    };
+    const f = f2.getWorldPosition(new THREE.Vector3()).sub(H.getWorldPosition(P)), across = f1.getWorldPosition(new THREE.Vector3()).sub(f4.getWorldPosition(P));
+    const n = f.clone().cross(across).multiplyScalar(side === 'L' ? 1 : -1);
+    const q = frame(fingers, face).multiply(frame(f, n).invert());
+    if (this.reach < 0.98) q.slerp(new THREE.Quaternion(), 1 - this.reach);
+    const up = H.parent!.getWorldQuaternion(new THREE.Quaternion()), inv = up.clone().invert();
+    H.quaternion.premultiply(inv.multiply(q).multiply(up));
+    H.updateMatrixWorld(true);
+  }
+  /** Sitting on the ground: knees out, ankles crossed, hands on the knees. */
+  private cross() {
+    const k = this.crossed, hip = this.root.worldToLocal(this.bones.Pelvis.getWorldPosition(new THREE.Vector3()));
+    const at = (x: number, y: number, z: number) => this.root.localToWorld(new THREE.Vector3(x, y, z));
+    for (const [side, s] of [['L', 1], ['R', -1]] as const) {
+      this.limb(side, 'Thigh', 'Calf', 'Foot', at(-s * 0.1, 0.075 + (s > 0 ? 0 : 0.05), hip.z + (s > 0 ? 0.42 : 0.31)), this.dir(s, 0.42, 0.35), k);
+      this.point2(side, this.dir(-s * 0.75, -0.25, 0.5), k);
+    }
+    if (this.task || this.uke || this.up || this.hands) return;
+    for (const [side, s] of [['L', 1], ['R', -1]] as const) {
+      const knee = this.root.worldToLocal(this.bones[`${side}_Calf`].getWorldPosition(new THREE.Vector3()));
+      this.limb(side, 'UpperArm', 'Forearm', 'Hand', at(knee.x * 0.8, knee.y + 0.085, knee.z - 0.05), this.dir(s, -0.8, -0.6), k);
+      this.point(side, this.dir(s * 0.25, -0.35, 1));
+    }
+  }
+  /** Turn a foot so its toes lie along a direction. */
+  private point2(side: 'L' | 'R', to: THREE.Vector3, k: number) {
+    const F = this.bones[`${side}_Foot`], T = this.bones[`${side}_Toe0`];
+    if (!F || !T) return;
+    const q = new THREE.Quaternion().setFromUnitVectors(T.getWorldPosition(P).sub(F.getWorldPosition(P2)).normalize(), to);
+    q.slerp(new THREE.Quaternion(), 1 - k);
+    const up = F.parent!.getWorldQuaternion(new THREE.Quaternion()), inv = up.clone().invert();
+    F.quaternion.premultiply(inv.multiply(q).multiply(up));
+    F.updateMatrixWorld(true);
   }
   /** A direction given in the person's own frame. */
   private dir(x: number, y: number, z: number) {
@@ -359,17 +523,23 @@ export class Person {
     C.getWorldPosition(c);
     aim(B, b, c, tip);
   }
+  private say = 0;
   private face(dt: number) {
     this.blinkIn -= dt;
     if (this.blinkIn < -0.16) this.blinkIn = 1.8 + Math.random() * 4.5;
-    const shut = this.pose === 'sleep' || this.dozing || this.w.yawn > 0.6 ? 1 : 0, t = -this.blinkIn;
+    const shut = this.dozing || this.w.yawn > 0.6 ? 1 : 0, t = -this.blinkIn;
     const blink = t > 0 ? Math.sin(Math.min(1, t / 0.16) * Math.PI) : 0;
     this.lid += (shut - this.lid) * Math.min(1, dt * 3);
     this.grin += (this.smile - this.grin) * Math.min(1, dt * 1.8);
+    // Syllables, unevenly, with small pauses for breath.
+    this.words = Math.max(0, this.words - dt);
+    const q = this.time, open = this.words > 0 && Math.sin(q * 1.9 + this.root.id) > -0.75 ? Math.max(0, Math.sin(q * 17) * 0.45 + Math.sin(q * 11.3 + 1) * 0.35 + 0.25) : 0;
+    this.say += (open - this.say) * Math.min(1, dt * 16);
     for (const m of this.faces) {
       const d = m.morphTargetDictionary!, v = m.morphTargetInfluences!;
       v[d.blink] = Math.max(this.lid, blink);
       v[d.smile] = this.grin + Math.sin(this.time * 0.31) * 0.05;
+      if (d.speak !== undefined) v[d.speak] = this.say;
     }
     // Eyes are never perfectly still.
     if (this.lid < 0.5) {
@@ -392,6 +562,10 @@ export class People {
       this.files.set(name, f);
     }
     return f;
+  }
+  /** The untouched model, standing as it was built, for fitting clothes to. */
+  async model(id: PersonId) {
+    return (await this.file(id)).scene;
   }
   async make(id: PersonId): Promise<Person> {
     const def = PERSON[id], [who, motion] = await Promise.all([this.file(id), this.file(`motion-${def.build}`)]);

@@ -17,6 +17,9 @@ import { asSave, type Friend, type Grove } from './friends';
 import { Wildlife } from './life';
 import { MOOD_BY_ID, type MoodId } from './moods';
 import { Pond } from './pond';
+import { Doings, stage } from './doings';
+import { Wardrobe } from './wear';
+import type { Wear } from './wearing';
 import { buzz } from './native';
 import { Post } from './post';
 import { GLADES, GLADE_GLSL, Realm, TREES_TO_CLAIM, gladeAt, gladeUniform, survey, type GladeState } from './realm';
@@ -65,10 +68,13 @@ export interface WorldEvents {
   lost: () => void;
 }
 export type View = 'eyes' | 'follow' | 'side' | 'sky' | 'top';
-export type ActionId = 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip';
+export type ActionId = 'claim' | 'sit' | 'stand' | 'night' | 'morning' | 'rest' | 'breathe' | 'apple' | 'name' | 'follow' | 'part' | 'board' | 'ashore' | 'wish' | 'pick' | 'chest' | 'rock' | 'bench' | 'stool' | 'listen' | 'quiet' | 'skip'
+  | 'talk' | 'say0' | 'say1' | 'hello' | 'along' | 'apart' | 'help' | 'gather' | 'give' | 'toast' | 'eat' | 'log' | 'warm' | 'mug' | 'more' | 'less' | 'water' | 'touch' | 'smell' | 'stroke' | 'sneak' | 'upright' | 'ground' | 'lie' | 'sofa' | 'floor' | 'tent' | 'mat';
 export interface Action { id: ActionId; label: string }
-export interface Label { id: string; x: number; y: number; text: string; sub: string; kind: 'held' | 'free' | 'ready' | 'friend' | 'kin'; alpha: number }
-interface Seat { kind: 'log' | 'bench' | 'stool' | 'rocker' | 'bed'; x: number; z: number; /** Which way the sitter faces. */ face: number; /** Height of the seat above the floor. */ top: number; fire?: THREE.Vector3; log?: number }
+export interface Label { id: string; x: number; y: number; text: string; sub: string; kind: 'held' | 'free' | 'ready' | 'friend' | 'kin' | 'say'; alpha: number; /** How far an animal has noticed you, 0 to 1. */ fill?: number }
+interface Seat { kind: 'log' | 'bench' | 'stool' | 'rocker' | 'bed' | 'sofa' | 'ground' | 'lie'; x: number; z: number; /** Which way the sitter faces. */ face: number; /** Height of the seat above the floor. */ top: number; fire?: THREE.Vector3; log?: number; /** Where you stand up again, if not here. */ out?: [number, number] }
+/** An unhurried walk, and the little more it becomes if you keep going. */
+const WALK = 0.98, STEADY = 1.28, CREEP = 0.5;
 /** How far behind you the camera walks. */
 const BEHIND = 3.3;
 const WEAR = 256;
@@ -106,6 +112,7 @@ export class World {
   readonly boat = new Boat();
   readonly company = new Company();
   readonly finds = new Finds();
+  readonly wardrobe = new Wardrobe(this.company.people, (n) => this.builds.prop(n));
   /** Choosing who to be: the camera faces you. */
   choosing = false;
   carrying = false;
@@ -115,14 +122,14 @@ export class World {
   pitch = 0.02;
   private renderer: THREE.WebGLRenderer;
   private post!: Post;
-  private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(62, 1, 0.08, 420);
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(62, 1, 0.08, 420);
   private canvas: HTMLCanvasElement;
   /** The forest on screen: your own, or the one you are visiting. */
   save: Save;
   readonly home: Save;
-  private audio: AudioEngine;
-  private ev: WorldEvents;
+  audio: AudioEngine;
+  ev: WorldEvents;
   private pond!: Pond;
   private air!: Air;
   private mask!: THREE.CanvasTexture;
@@ -131,7 +138,7 @@ export class World {
   private wearCv = document.createElement('canvas');
   private wearDirty = false;
   /** Trees and stones; `solid` adds the walls of huts, `roomy` their rough outline. */
-  private trunks: [number, number, number][] = [];
+  trunks: [number, number, number][] = [];
   private solid: [number, number, number][] = [];
   private roomy: [number, number, number][] = [];
   // Camera: everything eases toward its target.
@@ -147,13 +154,13 @@ export class World {
   private reach = 30;
   private look = new THREE.Vector3();
   view: View = 'eyes';
-  private seat: Seat | null = null;
+  seat: Seat | null = null;
   private clip = 9;
   private asleep = 0;
   private radio: { x: number; z: number; o: THREE.Object3D } | null = null;
   private indoors = false;
   private strumming = false;
-  private crouch = 0;
+  crouch = 0;
   private glintIn = 2;
   private needleIn = 0;
   private riseIn = 2;
@@ -161,12 +168,16 @@ export class World {
   private leaned = 0;
   private placing: { kind: BuildKind; turn: number; x: number; z: number; ok: boolean } | null = null;
   private lastAction = '';
-  private actionIn = 0;
+  actionIn = 0;
   private labelled = false;
   private me!: THREE.Object3D;
   private lanterns = new Map<string, { root: THREE.Group; x: number; z: number; glow: number }>();
   private extent = 0;
-  private apple: { mesh: THREE.Object3D; who: Animal } | null = null;
+  doings!: Doings;
+  /** Creeping along, low and soft. */
+  sneaking = false;
+  private onFoot = 0;
+  private rested = 0;
   private film: { list: TreeSave[]; full: number[]; t: number; dur: number; sync: number; hour: number } | null = null;
   private paces = 0;
   private moveX = 0;
@@ -308,6 +319,11 @@ export class World {
     this.realm.build(stone.geometry, stone.material);
     this.me = this.lantern();
     this.finds.build((n) => this.builds.prop(n), glowTexture(), [...this.forest.obstacles([])]);
+    this.wardrobe.use(this.builds.cloths);
+    this.company.wardrobe = this.wardrobe;
+    this.doings = new Doings(this, glowTexture());
+    this.scene.add(this.doings.group);
+    this.life.animals.onMet = (a) => this.reached(a);
     this.company.instrument = () => this.instrument();
     this.company.onArrive = (n) => this.ev.toast(`${n.join(' and ')} join you by the fire.`);
     this.boat.build(this.builds.wood('plank'), this.builds.wood('bark'), this.builds.prop('lantern'));
@@ -399,11 +415,48 @@ export class World {
   // ------------------------------------------------------------- who you are
   async become(id: PersonId) {
     try {
-      await this.company.become(id);
+      await this.company.become(id, this.home.wear);
       this.company.me!.onStep = () => this.footfall();
     } catch {
       this.ev.toast('This person could not be fetched. Check your connection and try again.');
     }
+  }
+  /** Change what you have on. */
+  dress(w: Wear) {
+    this.home.wear = w;
+    if (this.company.me) void this.wardrobe.dress(this.company.me, w);
+  }
+  /** How you are sitting, for friends to see. */
+  posture(): [number, number, number] {
+    const S = this.seat, k = this.boat.aboard ? 1 : !S ? 0 : S.kind === 'ground' ? 2 : S.kind === 'lie' || S.kind === 'bed' ? (this.asleep ? 4 : 3) : 1;
+    return [k, k ? Math.round((S?.top ?? 0.24) * 100) / 100 : 0, k ? Math.round((S?.face ?? this.boat.yaw) * 100) / 100 : 0];
+  }
+  /** Drift round to the side, so your hands and what is in them can be seen. */
+  aside(to: THREE.Vector3 | { x: number; z: number }, dist = 2.7, pitch = -0.1, lean = 0.42, behind = 0.5) {
+    if (this.distT <= 0 || this.distT > 9 || !this.active) return;
+    const h = Math.atan2(to.x - this.pos.x, to.z - this.pos.z), turn = (k: number) => Math.atan2(Math.sin(h + k - this.yaw), Math.cos(h + k - this.yaw)), a = turn(Math.PI / 2 + behind), b = turn(-Math.PI / 2 - behind);
+    this.yawT = this.yaw + (Math.abs(a) < Math.abs(b) ? a : b);
+    this.distT = dist;
+    this.pitchT = pitch;
+    this.beside.set(Math.sin(h) * lean, Math.cos(h) * lean);
+  }
+  /** How far the view leans from you towards what you are doing. */
+  private beside = new THREE.Vector2();
+  private lean = new THREE.Vector2();
+  /** Nothing solid within this much of a point. */
+  open(x: number, z: number, room: number) {
+    return !this.solid.some(([a, b, q]) => Math.hypot(a - x, b - z) < q + room);
+  }
+  /** You crept right up to an animal, and it let you. */
+  private reached(a: Animal) {
+    const kin = a.kin, who = kin?.name || { deer: 'The deer', stag: 'The stag', fox: 'The fox' }[a.kind];
+    if (kin) kin.trust = Math.min(9, kin.trust + (kin.trust < 3 ? 1 : 0));
+    buzz('good');
+    this.audio.deliver(3);
+    this.ev.toast(`${who} let you come this close. ${kin && kin.trust >= 2 ? 'It would eat from your hand.' : 'Offer it something.'}`);
+    this.ev.deed('sneak');
+    this.actionIn = 0;
+    this.store();
   }
   private instrument() {
     const g = new THREE.Group(), o = this.builds.prop('ukulele');
@@ -660,7 +713,7 @@ export class World {
       }
       const l = Math.hypot(vx, vz) || 1;
       turn(Math.atan2(-vx, -vz), 0.02, 1);
-      const sp = Math.min(2.1, 0.6 + (d - stop) * 0.6);
+      const sp = Math.min(1.25, 0.5 + (d - stop) * 0.5);
       return { x: (vx / l) * sp, z: (vz / l) * sp };
     }
     T.wait += dt;
@@ -838,8 +891,12 @@ export class World {
   stand() {
     this.builds.breath = 1;
     if (this.strumming) this.strum(false);
+    this.doings?.stop();
+    this.sneaking = false;
+    this.rested = 0;
     if (!this.seat) return;
-    if (this.seat.kind === 'bed') {
+    if (this.seat.out) [this.pos.x, this.pos.z] = this.seat.out;
+    else if (this.seat.kind === 'bed') {
       const hut = this.builds.inside(this.seat.x, this.seat.z);
       if (hut) [this.pos.x, this.pos.z] = this.builds.spot(hut, 0.1, hut.save.kind === 'cabin' ? -0.7 : -0.2);
     }
@@ -852,6 +909,8 @@ export class World {
   /** Sit (or lie) somewhere, with the camera to one side so you can see what you see. */
   private rest(seat: Seat, side = 0.75) {
     if (this.dist > 14) this.ground();
+    this.doings.stop();
+    this.sneaking = false;
     this.seat = seat;
     this.vel.set(0, 0);
     const to = seat.face + Math.PI + (this.distT > 0 ? side : 0);
@@ -915,7 +974,19 @@ export class World {
     this.company.me?.hold('uke', on ? this.instrument() : null);
     this.actionIn = 0;
   }
+  /** Sit on the ground, or lie back on it, wherever this is. */
+  private recline(lie: boolean, x = this.pos.x, z = this.pos.z, face = this.company.me?.heading ?? this.yaw + Math.PI) {
+    const hut = this.builds.inside(x, z);
+    this.rest({ kind: lie ? 'lie' : 'ground', x, z, face, top: lie ? 0.05 : 0.03, out: this.seat?.out ?? [this.pos.x, this.pos.z] }, lie ? Math.PI + 0.5 : hut ? 2.5 : 0.75);
+    this.pitchT = this.distT > 0 ? (lie ? -0.62 : hut ? -0.3 : -0.16) : lie ? 0.9 : 0;
+    if (this.distT > 0) this.distT = Math.max(this.distT, 2.9);
+    if (lie && !hut) this.ev.deed('stars');
+  }
   act(id: ActionId) {
+    if (this.doings.act(id)) {
+      this.actionIn = 0;
+      return;
+    }
     if (id === 'claim') {
       const g = this.nearCairn();
       if (!g?.ready || this.visiting) return;
@@ -960,15 +1031,49 @@ export class World {
     } else if (id === 'bench') {
       const b = this.builds.nearest(['bench'], this.pos.x, this.pos.z, 2.4);
       if (b) this.rest({ kind: 'bench', x: b.save.x, z: b.save.z, face: b.save.rot, top: 0.48 });
-    } else if (id === 'stool') {
+    } else if (id === 'stool' || id === 'sofa') {
       const h = this.builds.inside(this.pos.x, this.pos.z);
       if (!h) return;
-      const [x, z] = h.save.kind === 'cabin' ? this.builds.spot(h, 1, 0.5) : this.builds.spot(h, 0.2, -1);
-      this.rest({ kind: 'stool', x, z, face: h.save.rot + (h.save.kind === 'cabin' ? -2.2 : 0), top: h.save.kind === 'cabin' ? 0.27 : 0.5 }, 2.35);
+      const cab = h.save.kind === 'cabin', [x, z] = cab ? this.builds.spot(h, 1.62, 0.3) : this.builds.spot(h, 0.2, -1), out = this.builds.spot(h, cab ? 0.95 : 0.2, cab ? 0.3 : -0.2);
+      this.rest({ kind: cab ? 'sofa' : 'stool', x, z, face: h.save.rot + (cab ? -Math.PI / 2 : 0), top: cab ? 0.45 : 0.5, out }, cab ? 2.75 : 2.35);
+    } else if (id === 'floor' || id === 'lie' || id === 'ground' || id === 'mat') {
+      const h = this.builds.inside(this.pos.x, this.pos.z), m = this.builds.nearest(['mat'], this.pos.x, this.pos.z, 2.2), lie = id === 'lie';
+      if (h) {
+        const cab = h.save.kind === 'cabin', [x, z] = this.builds.spot(h, cab ? -0.72 : 0.05, cab ? 0.72 : 0.45);
+        // Head on the cushion by the wall.
+        this.recline(lie, x, z, h.save.rot + (lie ? Math.PI : cab ? 0.5 : 0));
+      } else if (m) {
+        const [x, z] = this.builds.spot(m, lie ? 0 : 0.1, lie ? -0.3 : 0.05);
+        this.recline(lie, x, z, m.save.rot + (lie ? Math.PI : 0));
+      } else this.recline(lie);
+    } else if (id === 'tent') {
+      const t = this.builds.nearest(['tent'], this.pos.x, this.pos.z, 3.6);
+      if (!t) return;
+      const [x, z] = this.builds.spot(t, 0, 0.12);
+      this.fade = 0.6;
+      this.pos.x = x;
+      this.pos.z = z;
+      this.rest({ kind: 'lie', x, z, face: t.save.rot - Math.PI / 2, top: 0.09, out: this.builds.spot(t, 0, 2.1) }, -Math.PI / 2 - 0.24);
+      // Look in through the open front.
+      if (this.distT > 0) this.distT = 2.7;
+      this.pitchT = this.distT > 0 ? -0.36 : 0.7;
+      this.ev.deed('stars');
+    } else if (id === 'sneak' || id === 'upright') {
+      this.sneaking = id === 'sneak';
+      if (this.sneaking) {
+        this.strum(false);
+        this.ground();
+        if (!this.home.met.includes('sneak')) {
+          this.home.met.push('sneak');
+          this.ev.toast('Come from behind while it grazes. When it looks up, stop and wait.');
+        }
+      }
     } else if (id === 'listen') {
-      this.indoors = true;
+      if (this.builds.inside(this.pos.x, this.pos.z)) this.indoors = true;
+      else this.plugged = true;
       this.audio.knock();
     } else if (id === 'quiet') {
+      this.plugged = false;
       this.indoors = false;
       this.unplug();
       this.strum(false);
@@ -1008,10 +1113,7 @@ export class World {
       this.audio.knock();
       this.ev.deed('row');
     } else if (id === 'ashore') this.leaveBoat();
-    else if (id === 'apple') {
-      const a = this.closest(9);
-      if (a) this.offer(a);
-    } else if (id === 'name') {
+    else if (id === 'name') {
       const a = this.closest(7);
       if (a) this.ev.ask('name', a);
     } else if (id === 'follow') {
@@ -1022,8 +1124,17 @@ export class World {
     else if (id === 'night') this.env.waitFor(21.3);
     else if (id === 'morning') this.env.waitFor(7);
     else if (id === 'rest') {
+      if (this.asleep) return;
+      if (this.seat?.kind === 'lie') {
+        // Right where you lie, under the canvas or the stars.
+        this.strum(false);
+        this.doings.stop();
+        this.asleep = 0.01;
+        this.actionIn = 0;
+        return;
+      }
       const h = this.builds.inside(this.pos.x, this.pos.z);
-      if (!h || this.asleep) return;
+      if (!h) return;
       const cab = h.save.kind === 'cabin', [x, z] = cab ? this.builds.spot(h, -1.05, -1.82) : this.builds.spot(h, 0, -1.45);
       this.fade = 0.8;
       this.strum(false);
@@ -1037,7 +1148,7 @@ export class World {
   }
   /** The night goes by: breath slows, the window turns, and then it is morning. */
   private dream(dt: number) {
-    if (!this.asleep || this.seat?.kind !== 'bed') return;
+    if (!this.asleep || (this.seat?.kind !== 'bed' && this.seat?.kind !== 'lie')) return;
     const was = this.asleep;
     this.asleep += dt;
     if (Math.floor(was / 2.6) !== Math.floor(this.asleep / 2.6)) this.audio.snooze(false);
@@ -1056,7 +1167,7 @@ export class World {
     this.ev.deed('sleep');
   }
   /** The nearest animal in front of you that is settled enough to notice you. */
-  private closest(max: number): Animal | null {
+  closest(max: number): Animal | null {
     this.camera.getWorldDirection(this.fwd);
     let best: Animal | null = null, bd = max;
     for (const a of this.life.animals.herd) {
@@ -1067,38 +1178,6 @@ export class World {
       }
     }
     return best;
-  }
-  private offer(a: Animal) {
-    this.dropApple();
-    const d = Math.min(1.9, Math.hypot(a.pos.x - this.pos.x, a.pos.z - this.pos.z) * 0.6), k = Math.atan2(a.pos.x - this.pos.x, a.pos.z - this.pos.z);
-    const x = this.pos.x + Math.sin(k) * d, z = this.pos.z + Math.cos(k) * d;
-    const mesh = this.builds.prop('apple');
-    mesh.scale.multiplyScalar(1.35);
-    mesh.position.set(x, heightAt(x, z) + 0.01, z);
-    mesh.rotation.y = Math.random() * 6;
-    this.scene.add(mesh);
-    this.apple = { mesh, who: a };
-    a.onAte = () => {
-      this.dropApple();
-      const kin = a.kin;
-      if (kin) {
-        kin.fed = Date.now();
-        kin.trust = Math.min(9, kin.trust + 1);
-      }
-      buzz('soft');
-      this.audio.deliver(4);
-      const who = kin?.name || { deer: 'The deer', stag: 'The stag', fox: 'The fox' }[a.kind];
-      this.ev.toast(!kin ? `${who} enjoyed that.` : kin.trust === 2 && !kin.name ? `${who} knows you now. You could give it a name.` : kin.trust === 4 ? `${who} trusts you. You can walk together now.` : `${who} is a little less shy of you.`);
-      this.ev.deed('feed');
-      this.actionIn = 0;
-      this.store();
-    };
-    a.offer(mesh.position);
-    this.ev.toast('Stay still and let it come.');
-  }
-  private dropApple() {
-    if (this.apple) this.scene.remove(this.apple.mesh);
-    this.apple = null;
   }
   private leaveBoat() {
     if (!this.boat.aboard) return;
@@ -1230,7 +1309,7 @@ export class World {
       this.audio.glint(near);
       this.glintIn = 1.1 + (1 - near) * 2.6;
     }
-    if (this.seeking && (this.needleIn -= dt) <= 0) {
+    if ((this.seeking || this.doings.errand) && (this.needleIn -= dt) <= 0) {
       this.needleIn = 0.1;
       this.lead();
     }
@@ -1256,36 +1335,53 @@ export class World {
     if (this.boat.aboard) return [...wish, { id: 'ashore', label: 'Step ashore' }];
     const tunes: Action[] = this.audio.playing && !this.strumming ? [{ id: 'skip', label: 'Another tune' }] : [], up: Action = { id: 'stand', label: 'Stand up' };
     if (this.seat && this.env.waiting) return [up];
-    if (this.seat?.kind === 'log') return [this.env.day > 0.5 ? { id: 'night', label: 'Wait for night' } : { id: 'morning', label: 'Wait for morning' }, { id: 'breathe', label: 'Breathe' }, ...tunes, up];
-    if (this.seat?.kind === 'stool') return [...(this.indoors ? [...tunes, { id: 'quiet' as const, label: 'Turn it off' }] : [{ id: 'listen' as const, label: 'Play music' }]), up];
-    if (this.seat) return [up, ...tunes];
+    if (this.seat?.kind === 'log') return this.doings.byFire(tunes);
+    if (this.doings.talk) return this.doings.withPerson();
+    const dark = this.env.day < 0.5 || this.env.hour > 17, hut = this.builds.inside(this.pos.x, this.pos.z), music: Action[] = hut ? [this.indoors ? { id: 'quiet', label: 'Turn it off' } : { id: 'listen', label: 'Play music' }] : [];
+    if (this.seat?.kind === 'lie') return [dark ? { id: 'rest', label: 'Sleep till morning' } : { id: 'night', label: 'Wait for the stars' }, ...music, up];
+    if (this.seat?.kind === 'ground') return [{ id: 'lie', label: 'Lie back' }, { id: 'mug', label: 'Hot drink' }, ...music, up];
+    if (this.seat && hut) return [...(this.indoors ? tunes : []), { id: 'mug', label: 'Hot drink' }, ...music, up];
+    if (this.seat) return [up, { id: 'mug', label: 'Hot drink' }, ...tunes];
     if (this.strumming) return [{ id: 'quiet', label: 'Stop playing' }];
     if (wish.length) return wish;
     const g = this.visiting ? undefined : this.nearCairn();
     if (g?.ready) return [{ id: 'claim', label: `Claim ${g.glade.name}` }];
     if (!this.visiting && this.finds.hidden(this.pos.x, this.pos.z, 2.2)) return [{ id: 'pick', label: 'See what this is' }];
+    if (this.sneaking) {
+      const a = this.closest(3.4);
+      return [...(a?.kin && !this.doings.busyFeeding ? [{ id: 'apple' as const, label: 'Offer an apple' }] : []), { id: 'upright', label: 'Walk normally' }];
+    }
+    const met = this.dist < 14 ? [...this.doings.toGather(), ...this.doings.withPerson()] : [];
+    if (met.length) return met.slice(0, 3);
     if (this.builds.nearest(['fire'], this.pos.x, this.pos.z, 3.6)) return [{ id: 'sit', label: 'Sit by the fire' }];
     if (this.boat.near(this.pos.x, this.pos.z)) return [{ id: 'board', label: 'Take the boat out' }];
-    if (!this.visiting && this.dist < 9 && !this.apple) {
-      const a = this.closest(8.5);
+    if (!this.visiting && this.dist < 9 && !this.doings.busyFeeding) {
+      const a = this.closest(16);
       if (a?.kin && !a.leaving) {
-        const near = Math.hypot(a.pos.x - this.pos.x, a.pos.z - this.pos.z) < 7, o: Action[] = [];
+        const d = Math.hypot(a.pos.x - this.pos.x, a.pos.z - this.pos.z), near = d < 7, o: Action[] = [];
         if (near && a.kin.trust >= 2 && !a.kin.name) o.push({ id: 'name', label: 'Give it a name' });
-        if (Date.now() - a.kin.fed > 120000 || !a.kin.fed) o.push({ id: 'apple', label: a.kin.name ? `Offer ${a.kin.name} an apple` : 'Offer an apple' });
+        if (d < 8.5 && (Date.now() - a.kin.fed > 120000 || !a.kin.fed)) o.push({ id: 'apple', label: a.kin.name ? `Offer ${a.kin.name} an apple` : 'Offer an apple' });
+        if (d < 3 && a.kin.trust >= 3) o.push({ id: 'stroke', label: 'Stroke it' });
         if (a.follow) o.push({ id: 'part', label: 'Part ways' });
         else if (near && a.kin.trust >= 4) o.push({ id: 'follow', label: 'Walk together' });
-        if (o.length) return o.slice(0, 2);
+        if (a.kin.trust < 4 && !a.follow && this.company.me) o.push({ id: 'sneak', label: 'Creep closer' });
+        if (o.length) return o.slice(0, 3);
       }
     }
-    if (this.builds.inside(this.pos.x, this.pos.z)) {
-      const o: Action[] = this.env.day < 0.5 || this.env.hour > 17 ? [{ id: 'rest', label: 'Sleep till morning' }] : [];
-      return [...o, { id: 'stool', label: 'Sit down' }, this.indoors ? { id: 'quiet', label: 'Turn it off' } : { id: 'listen', label: 'Play music' }];
-    }
+    if (hut) return [{ id: 'sofa', label: hut.save.kind === 'cabin' ? 'Sit on the sofa' : 'Sit on the bed' }, { id: 'floor', label: 'Sit on the floor' }, dark ? { id: 'rest', label: 'Sleep till morning' } : { id: 'lie', label: 'Lie on the floor' }, ...music];
+    if (this.builds.nearest(['tent'], this.pos.x, this.pos.z, 2.9)) return [{ id: 'tent', label: 'Lie down in the tent' }];
+    if (this.builds.nearest(['mat'], this.pos.x, this.pos.z, 1.8)) return [{ id: 'mat', label: 'Sit on the blanket' }, { id: 'lie', label: 'Lie back' }];
     if (!this.visiting && this.finds.standing('chest', this.pos.x, this.pos.z, 2) && this.save.chest !== dayKey()) return [{ id: 'chest', label: 'Look inside' }];
     if (!this.visiting && this.finds.standing('rocker', this.pos.x, this.pos.z, 2)) return [{ id: 'rock', label: 'Sit and rock' }];
     if (this.radio && Math.hypot(this.radio.x - this.pos.x, this.radio.z - this.pos.z) < 2.2) return [...tunes, { id: 'quiet', label: 'Pack up the radio' }];
     if (this.builds.nearest(['bench'], this.pos.x, this.pos.z, 1.7)) return [{ id: 'bench', label: 'Sit down' }];
-    return [];
+    if (this.dist > 14 || !this.doings.idle) return [];
+    const plants = this.visiting ? [] : this.doings.withPlants();
+    if (plants.length) return plants;
+    // Stand still for a moment, and you may as well sit.
+    if (this.rested < 2.6 || !this.company.me || shore(this.pos.x, this.pos.z) < 0.6 || this.boat.deckAt(this.pos.x, this.pos.z) !== null) return [];
+    const phones: Action[] = this.home.wear.head !== 'phones' ? [] : this.plugged ? [...tunes, { id: 'quiet', label: 'Stop the music' }] : [{ id: 'listen', label: 'Put some music on' }];
+    return [{ id: 'ground', label: 'Sit down here' }, { id: 'lie', label: 'Lie back' }, ...phones].slice(0, 4) as Action[];
   }
 
   // -------------------------------------------------------------- visiting
@@ -1298,7 +1394,7 @@ export class World {
     this.stand();
     this.leaveBoat();
     this.boat.home();
-    this.dropApple();
+    this.doings.clear();
     this.unplug();
     this.company.part();
     this.indoors = false;
@@ -1391,8 +1487,10 @@ export class World {
     p.root.visible = seen > 0.75 && this.dist < 60 && !this.film;
     let y = this.pos.y, x = this.pos.x, z = this.pos.z;
     this.crouch = v > 0.4 ? 0 : Math.max(0, this.crouch - dt);
-    p.pose = aboard ? 'sit' : S ? (S.kind === 'bed' ? 'sleep' : 'sit') : this.crouch > 0.5 ? 'crouch' : 'stand';
-    p.dozing = !!S && S.kind === 'bed';
+    p.pose = aboard ? 'sit' : S ? (S.kind === 'bed' || S.kind === 'lie' ? 'sleep' : S.kind === 'ground' ? 'floor' : 'sit') : this.crouch > 0.5 ? 'crouch' : 'stand';
+    p.dozing = this.asleep > 0 || S?.kind === 'bed';
+    p.low = this.sneaking ? 1 : 0;
+    const D = this.doings;
     let face = p.heading;
     if (this.choosing) face = this.chosen;
     else if (aboard) {
@@ -1408,7 +1506,7 @@ export class World {
     const f = this.finds.list.find((q) => q.def.id === 'rocker');
     if (f) f.root.rotation.z = -this.leaned;
     p.heading += Math.atan2(Math.sin(face - p.heading), Math.cos(face - p.heading)) * (dt === 0 || aboard ? 1 : Math.min(1, dt * (S ? 4 : 9)));
-    p.hands = aboard ? this.boat.grips() : null;
+    p.hands = aboard ? this.boat.grips() : D.hands;
     if (this.carrying !== this.lampHeld) {
       this.lampHeld = this.carrying;
       const o = this.builds.prop('oillamp');
@@ -1424,7 +1522,8 @@ export class World {
     if (this.choosing || (this.photo && facing > 0.2)) {
       p.gaze = c;
       p.attend();
-    } else if (S?.fire) p.gaze = this.gazeAt.copy(S.fire).setY(S.fire.y + 0.7);
+    } else if (D.gaze) p.gaze = this.gazeAt.copy(D.gaze);
+    else if (S?.fire) p.gaze = this.gazeAt.copy(S.fire).setY(S.fire.y + 0.7);
     else {
       let best: Animal | null = null, bd = 9;
       for (const a of this.life.animals.herd) {
@@ -1438,6 +1537,8 @@ export class World {
     p.update(dt, aboard || S ? 0 : v);
     if (this.carrying) this.builds.carry = this.hand.set(-0.27, 1, 0.45).applyAxisAngle(this.upY, p.heading).add(p.root.position);
   }
+  /** Music in your headphones, wherever you walk. */
+  private plugged = false;
   private lampHeld = false;
   private hand = new THREE.Vector3();
   private upY = new THREE.Vector3(0, 1, 0);
@@ -1450,12 +1551,17 @@ export class World {
     const R = this.radio, d = R ? Math.hypot(R.x - this.pos.x, R.z - this.pos.z) : 99, hut = this.indoors && !!this.builds.inside(this.pos.x, this.pos.z);
     if (this.indoors && !hut) this.indoors = false;
     const fire = Math.min(1, this.builds.fireNear * 2.2), box = hut ? 1 : Math.max(0, 1 - Math.max(0, d - 2) / 16);
-    const near = this.strumming ? 1 : Math.max(fire, box);
-    this.audio.music(this.active && !this.choosing && near > 0.04, !this.strumming && box > fire);
+    const own = this.plugged && this.home.wear.head === 'phones' ? 0.75 : 0, near = this.strumming ? 1 : Math.max(fire, box, own);
+    this.audio.music(this.active && !this.choosing && near > 0.04, !this.strumming && Math.max(box, own) > fire);
     return near * (0.55 + 0.45 * (1 - Math.min(1, Math.max(0, this.dist - 8) / 40)));
   }
   /** What the compass leads to: something hidden, a cairn that is ready, or whoever is about. */
   private lead() {
+    const e = this.doings.lead();
+    if (e) {
+      const dx = e.x - this.pos.x, dz = e.z - this.pos.z;
+      return this.ev.needle({ angle: this.yaw - Math.atan2(-dx, -dz), text: `${e.n} · ${Math.max(1, Math.round(Math.hypot(dx, dz) / 0.75))} paces` });
+    }
     const P = this.pos, f = this.finds.hidden(P.x, P.z), g = this.glades.find((q) => q.ready), a = this.life.animals.herd.filter((q) => !q.gone).sort((p, q) => p.pos.distanceTo(P) - q.pos.distanceTo(P))[0];
     const t = f ? { x: f.x, z: f.z, n: 'Something hidden' } : g ? { x: g.glade.cx, z: g.glade.cz, n: `${g.glade.name} is ready` } : a ? { x: a.pos.x, z: a.pos.z, n: a.kin?.name || { deer: 'A deer', stag: 'The stag', fox: 'The fox' }[a.kind] } : null;
     if (!t) return this.ev.needle({ angle: 0, text: 'Nothing waiting just now' });
@@ -1468,6 +1574,11 @@ export class World {
     if (l) l.glow = 1;
     this.audio.deliver(2);
   }
+  /** What an animal makes of you just now. */
+  private mind(a: Animal) {
+    if (this.sneaking) return a.alert < 0.2 ? 'has not noticed you' : a.alert < 0.55 ? 'is listening' : 'has seen something. Stop';
+    return stage(a.kin?.trust ?? 0).toLowerCase();
+  }
   private updateLabels() {
     const out: Label[] = [], w = window.innerWidth, h = window.innerHeight;
     const at = (id: string, x: number, y: number, z: number, text: string, sub: string, kind: Label['kind'], alpha: number) => {
@@ -1478,12 +1589,26 @@ export class World {
       // A label stays whole at the edge of the screen, and leaves once its place has.
       const half = Math.min(w * 0.3, (kind === 'free' || kind === 'ready' ? 14 : 10) + Math.max(text.length * 3.9, sub.length * 3.3));
       if (X < 0 || X > w) return;
-      out.push({ id, x: Math.min(w - half - 6, Math.max(half + 6, X)), y: Y, text, sub, kind, alpha });
+      out.push({ id, x: Math.min(w - half - 6, Math.max(half + 6, X)), y: Y, text, sub, kind, alpha, ...(kind === 'kin' && this.sneaking && id !== 'x' ? { fill: this.closest(15)?.alert ?? 0 } : {}) });
     };
     if (!this.photo && !this.film && this.active) {
+      for (const l of this.doings.lines) {
+        // Words stay on screen even when the speaker is beside you, out of view.
+        l.p.head.getWorldPosition(this.v).y += 0.3;
+        this.v.project(this.camera);
+        const back = this.v.z > 1, half = Math.min(128, w * 0.36), X = (back ? (this.v.x > 0 ? 0.1 : 0.9) : this.v.x * 0.5 + 0.5) * w, Y = back ? h * 0.42 : (0.5 - this.v.y * 0.5) * h;
+        out.push({ id: `say${l.p.root.id}`, x: Math.min(w - half - 12, Math.max(half + 12, X)), y: Math.min(h * 0.62, Math.max(168, Y)), text: l.text, sub: l.p === this.company.me ? '' : l.p.def.name, kind: 'say', alpha: Math.min(1, l.left / 0.5) });
+      }
+      const wary = this.dist < 14 && !this.visiting ? this.closest(this.sneaking ? 15 : 8) : null;
+      if (wary && !wary.kin?.name) at('wary', wary.pos.x, wary.pos.y + { deer: 1.62, stag: 2.4, fox: 0.85 }[wary.kind], wary.pos.z, { deer: 'Wild deer', stag: 'Wild stag', fox: 'Wild fox' }[wary.kind], this.mind(wary), 'kin', 1);
+      const guest = this.company.wanderer;
+      if (guest && this.dist < 14 && !this.doings.lines.some((l) => l.p === guest.p)) {
+        const d = Math.hypot(guest.x - this.pos.x, guest.z - this.pos.z);
+        if (d < 12) at('guest', guest.x, guest.p.root.position.y + 1.92, guest.z, guest.p.def.name, '', 'friend', Math.min(1, (12 - d) / 3));
+      }
       if (this.dist < 14) for (const a of this.life.animals.herd) if (a.kin?.name) {
         const d = Math.hypot(a.pos.x - this.camera.position.x, a.pos.z - this.camera.position.z);
-        if (d < 13) at('kin' + this.life.animals.kin.indexOf(a.kin), a.pos.x, a.pos.y + { deer: 1.62, stag: 2.4, fox: 0.85 }[a.kind], a.pos.z, a.kin.name, '', 'kin', Math.min(1, (13 - d) / 3));
+        if (d < 13) at('kin' + this.life.animals.kin.indexOf(a.kin), a.pos.x, a.pos.y + { deer: 1.62, stag: 2.4, fox: 0.85 }[a.kind], a.pos.z, a.kin.name, a === wary ? this.mind(a) : '', 'kin', Math.min(1, (13 - d) / 3));
       }
       const a = Math.min(1, Math.max(0, this.aerial * 2.5 - 1.2));
       if (a > 0.02 && !this.placing) for (const g of this.glades) {
@@ -1631,15 +1756,19 @@ export class World {
     const still = this.home.settings.motion === 'calm';
     const near = still ? 0 : Math.max(0, 1 - this.dist / 1.5), close = Math.min(1, this.dist / 2) * (1 - Math.min(1, Math.max(0, this.dist - 5) / 6));
     const breathe = Math.sin(this.time * 0.9) * 0.006;
-    this.eye += ((this.choosing ? 1.27 : this.seat?.kind === 'bed' ? 0.85 : this.seat || this.boat.aboard ? 1.05 : 1.62) - this.eye) * ease(3);
+    this.eye += ((this.choosing ? 1.27 : this.seat?.kind === 'bed' ? 0.85 : this.seat?.kind === 'lie' ? 0.3 : this.seat?.kind === 'ground' ? 0.62 : this.sneaking ? 1.25 : this.seat || this.boat.aboard ? 1.05 : 1.62) - this.eye) * ease(3);
     this.look.set(P.x, P.y + this.eye + (breathe + Math.sin(this.bob * 2) * 0.022) * near, P.z).lerp(this.centre, this.whole);
-    if (this.seat?.kind === 'bed') {
+    if (this.seat?.kind === 'bed' || this.seat?.kind === 'lie') {
       this.look.x += Math.cos(this.seat.face) * 0.3 * close;
       this.look.z -= Math.sin(this.seat.face) * 0.3 * close;
     }
+    if (this.doings.idle || this.seat) this.beside.set(0, 0);
+    this.lean.lerp(this.beside, ease(2.2));
+    this.look.x += this.lean.x * close;
+    this.look.z += this.lean.y * close;
     // Walking behind yourself, look a little past your shoulder.
     // Held sideways, the names fill the right half: stand in the left one.
-    const shoulder = this.choosing ? (this.camera.aspect > 1.3 ? 0.62 : 0) : this.seat ? 0 : 0.34 * close * Math.min(1, Math.max(0.35, this.clip / 3)) * (this.home.settings.hand === 'right' ? -1 : 1);
+    const shoulder = this.beside.x || this.beside.y ? 0 : this.choosing ? (this.camera.aspect > 1.3 ? 0.62 : 0) : this.seat ? 0 : 0.34 * close * Math.min(1, Math.max(0.35, this.clip / 3)) * (this.home.settings.hand === 'right' ? -1 : 1);
     this.look.x += Math.cos(this.yaw) * shoulder;
     this.look.z -= Math.sin(this.yaw) * shoulder;
     const cp = Math.cos(this.pitch), dx = Math.sin(this.yaw) * cp, dy = -Math.sin(this.pitch), dz = Math.cos(this.yaw) * cp;
@@ -1667,7 +1796,7 @@ export class World {
   private eye = 1.62;
   /** How far back the camera can go before a wall, a trunk or the ground is in the way. */
   private clear(dx: number, dy: number, dz: number, max: number, hut: Live | null): number {
-    const near = this.trunks.filter(([x, z, r]) => r > 0.12 && Math.hypot(x - this.look.x, z - this.look.z) < max + r + 0.4);
+    const near = this.trunks.filter(([x, z, r]) => r > 0.12 && !(this.doings.closer && Math.hypot(x - this.pos.x, z - this.pos.z) < 1.2) && Math.hypot(x - this.look.x, z - this.look.z) < max + r + 0.4);
     for (let t = 0.3; t < max; t += 0.12) {
       const x = this.look.x + dx * t, y = this.look.y + dy * t, z = this.look.z + dz * t;
       if (y < (hut ? hut.y + 0.5 : heightAt(x, z) + 0.28) || (hut && y > hut.y + 2.35)) return t - 0.12;
@@ -1684,9 +1813,11 @@ export class World {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
     const mag = Math.min(1, Math.hypot(x, y));
-    // An unhurried stroll; pushing the stick to its edge breaks into a jog.
+    // Nobody runs here. Keep going a while and the stroll grows a little longer, no more.
+    this.onFoot = mag > 0.9 && !this.sneaking ? Math.min(1, this.onFoot + dt / 7) : Math.max(0, this.onFoot - dt * 1.5);
+    const foot = this.sneaking ? CREEP * Math.min(1, mag * 1.2) : (WALK + (STEADY - WALK) * this.onFoot) * mag, high = Math.min(1, Math.max(0, (this.dist - 9) / 7));
     // Seen from high up, the same push covers more ground.
-    const speed = this.choosing || this.asleep ? 0 : (mag > 0.96 ? 3.9 : 1.9 * mag) * (1 + Math.min(2.2, Math.max(0, this.dist - 12) / 26));
+    const speed = this.choosing || this.asleep ? 0 : (foot + (4 * mag - foot) * high) * (1 + Math.min(2.2, Math.max(0, this.dist - 12) / 26));
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), l = Math.hypot(x, y) || 1;
     let tx = ((-s * y + c * x) / l) * speed, tz = ((-c * y - s * x) / l) * speed;
     const g = this.guide(dt);
@@ -1695,7 +1826,7 @@ export class World {
       tz = g.z;
     }
     if (this.boat.aboard) {
-      const m = Math.max(speed / 4, 0) / (l || 1);
+      const m = mag / (l || 1);
       this.boat.row(dt, (-s * y + c * x) * m, (-c * y - s * x) * m);
       this.pos.x = this.boat.x - Math.sin(this.boat.yaw) * 0.42;
       this.pos.z = this.boat.z - Math.cos(this.boat.yaw) * 0.42;
@@ -1712,7 +1843,8 @@ export class World {
     this.vel.x += (tx - this.vel.x) * k;
     this.vel.y += (tz - this.vel.y) * k;
     let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.y * dt;
-    for (const [ox, oz, r] of this.solid) {
+    // Close enough to lay a hand on it, when that is what you are doing.
+    if (!this.doings.closer) for (const [ox, oz, r] of this.solid) {
       const dx = nx - ox, dz = nz - oz, m = r + 0.28;
       if (Math.abs(dx) > m || Math.abs(dz) > m) continue;
       const d = Math.hypot(dx, dz);
@@ -1742,10 +1874,11 @@ export class World {
     this.pos.x = nx;
     this.pos.z = nz;
     const v = this.vel.length();
+    this.rested = v < 0.08 ? this.rested + dt : 0;
     if (v > 0.25) {
       this.bob += dt * v * 1.75;
       const before = Math.floor(this.stepPhase);
-      this.stepPhase += dt * v * 0.68;
+      this.stepPhase += dt * v * 0.72;
       if (Math.floor(this.stepPhase) !== before) {
         this.paces++;
         if (!this.company.me) this.footfall();
@@ -1761,7 +1894,7 @@ export class World {
   private footfall() {
     const { x, z } = this.pos, sh = shore(x, z);
     if (this.boat.aboard || this.seat) return;
-    this.audio.footstep(this.boat.deckAt(x, z) !== null || this.builds.onFloor(x, z) ? 'wood' : sh < 0.25 ? 'water' : sh < 1.4 ? 'sand' : this.trunks.some((o) => Math.hypot(o[0] - x, o[1] - z) < 3) ? 'leaves' : 'grass', this.vel.length() > 2.8);
+    this.audio.footstep(this.boat.deckAt(x, z) !== null || this.builds.onFloor(x, z) ? 'wood' : sh < 0.25 ? 'water' : sh < 1.4 ? 'sand' : this.trunks.some((o) => Math.hypot(o[0] - x, o[1] - z) < 3) ? 'leaves' : 'grass', this.sneaking);
   }
 
   private draw() {
@@ -1832,10 +1965,12 @@ export class World {
         if (changed) this.ev.change();
       }
     }
+    this.doings.update(this.photo ? 0 : dt, this.vel.length());
     this.embody(dt);
     this.place(dt);
     const hearth = this.builds.nearest(['fire'], this.pos.x, this.pos.z, 40);
     this.company.fireside(this.photo ? 0 : dt, this.around(), this.film || this.visiting ? null : hearth, this.seat?.log ?? null, this.audio.strings && !this.strumming);
+    this.company.stroll(this.photo ? 0 : dt, this.around(), this.active && !this.film && !this.visiting && !this.choosing && !this.boat.aboard && !this.asleep && !!this.company.me && this.dist < 14);
     this.finds.update(this.pos);
     this.moveGhost();
     // Wide views need shadows over the whole forest; stepping the size keeps them from swimming.
@@ -1847,12 +1982,12 @@ export class World {
       const b = this.builds.nearest(['basket'], this.pos.x, this.pos.z, 32);
       this.life.animals.calm = b ? { at: b.root.position, sit: false } : null;
     }
+    this.life.animals.quiet = this.sneaking;
     const alive = this.photo ? 0 : dt;
     for (const a of this.life.update(alive, this.time, this.pos, this.vel.length(), this.roomy)) if (!this.visiting) this.ev.met(a);
     this.boat.settle(alive);
     this.wonders.yaw = this.yaw;
     this.wonders.update(alive, { night: 1 - this.env.day, cloud: this.env.cloud, rain: this.env.rain, sun: U.uSunDir.value, low: this.tier === 'low' });
-    if (this.apple && (!this.apple.who.hungry || this.apple.who.gone)) this.dropApple();
     this.builds.update(dt, this.dist > 14 ? this.look : this.pos);
     this.realm.update(dt);
     this.updateLanterns(dt);

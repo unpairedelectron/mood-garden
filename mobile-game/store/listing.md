@@ -23,22 +23,24 @@ Every tree keeps the words you planted it with, and keeps growing while you are 
 
 WALK AS SOMEONE
 Choose from twelve people, each with a name and an unhurried face. Walk behind them, or see through their eyes.
+Put on headphones, a shawl, a scarf or a flower crown.
 
 WALK IN IT
 Real trees, stones and ground, scanned from nature. Morning mist, long evening light, rain, three seasons, and
 nights full of stars.
 
 LET THE ANIMALS FIND YOU
-Deer graze where the forest is thick enough. A fox comes out after dusk. Offer an apple, keep still, and in time
-they will know you well enough to walk beside you.
+Deer graze where the forest is thick enough. A fox comes out after dusk. Creep up quietly, hold out
+an apple, and in time they will eat from your hand, let you stroke them, and walk beside you.
 
 MAKE IT HOME
-The longer you stay, the more you can build: a campfire first, then a log cabin of your own. Lie down and sleep until
-morning. Take the rowing boat out on the pond. Claim new glades by planting them, and look in the grass: each one
+The longer you stay, the more you can build: a campfire and a tent first, then a log cabin of your own. Sit on
+the floor, lie back on a blanket, or sleep until morning. Take the rowing boat out on the pond. Claim new glades by planting them, and look in the grass: each one
 hides something you can keep and use.
 
 SIT BY THE FIRE
 Real crackling fire, crickets, and a different tune each time. Some nights others come and sit with you.
+Talk a little, toast some bread, warm your hands.
 
 LOOK UP
 Rainbows after rain. Shooting stars. Some clear nights, the northern lights. Send paper lanterns into the dark.

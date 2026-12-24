@@ -5,17 +5,29 @@ import * as THREE from 'three';
 import type { Live } from './builds';
 import { PEOPLE, type PersonId } from './cast';
 import type { Friend } from './friends';
+import { BARE, readWear, type Wear } from './wearing';
+import type { Wardrobe } from './wear';
 import { People, Person } from './people';
 import { shore } from './terrain';
 
+/** How a friend sits or lies, as sent over the air. */
+export const POSES = ['stand', 'sit', 'floor', 'sleep', 'sleep'] as const;
 export const LOGS = [0, 2.1, -2.1];
 interface Around { floor: (x: number, z: number) => number; blocks: [number, number, number][]; me: THREE.Vector3; cam: THREE.Vector3; night: number }
 interface Guest { p: Person; fire: Live; log: number; x: number; z: number; stage: 'come' | 'sit' | 'go'; away: number; stuck: number }
-interface Shown { who: PersonId; p: Person | null; x: number; z: number; v: number }
+interface Shown { who: PersonId; p: Person | null; x: number; z: number; v: number; wear: string }
+/** Someone out for a walk in your forest by day. */
+export interface Wanderer { p: Person; x: number; z: number; tx: number; tz: number; state: 'walk' | 'look' | 'go'; t: number; life: number; greeted: boolean; along: boolean; /** Seconds they will stand and give you their time. */ stay: number }
+/** What each person likes to have on when they visit. */
+const DRESS: Partial<Record<PersonId, Partial<Wear>>> = { elin: { neck: 'shawl', dye: 'oat' }, tobi: { head: 'phones' }, freya: { head: 'crown' }, arthur: { neck: 'scarf', dye: 'moss' }, luca: { neck: 'scarf', dye: 'rust' }, ren: { head: 'beanie', dye: 'dusk' }, amara: { face: 'glasses' }, lani: { neck: 'shawl', dye: 'dusk' } };
 
 export class Company {
   readonly group = new THREE.Group();
   readonly people = new People();
+  wardrobe!: Wardrobe;
+  wanderer: Wanderer | null = null;
+  private strollIn = 40;
+  private calling = false;
   me: Person | null = null;
   /** Hands someone something to play. */
   instrument: () => THREE.Object3D = () => new THREE.Group();
@@ -27,8 +39,9 @@ export class Company {
   private asked = 0;
   private me_: PersonId | '' = '';
 
-  async become(id: PersonId): Promise<void> {
+  async become(id: PersonId, wear: Wear): Promise<void> {
     const ask = ++this.asked, p = await this.people.make(id);
+    await this.wardrobe.dress(p, wear);
     if (ask !== this.asked) return; // someone else was picked meanwhile
     const was = this.me;
     if (was) {
@@ -40,6 +53,99 @@ export class Company {
     this.me = p;
     this.me_ = id;
     this.group.add(p.root);
+  }
+  /** Someone who visits, in what they like to wear. */
+  private async call(id: PersonId) {
+    const p = await this.people.make(id);
+    await this.wardrobe.dress(p, { ...BARE, ...DRESS[id] });
+    return p;
+  }
+  give(p: Person, head: Wear['head']) {
+    return this.wardrobe.dress(p, { ...BARE, ...DRESS[p.def.id], head });
+  }
+  /** Everyone sitting at the fire with you. */
+  seated(): Person[] {
+    return this.guests.filter((g) => g.stage === 'sit').map((g) => g.p);
+  }
+  /** One of them does as you do. */
+  copy(task: 'warm') {
+    const p = this.seated().find((q) => !q.doing && !q.playing);
+    if (p) window.setTimeout(() => !p.doing && p.busyWith(task), 1400), window.setTimeout(() => p.doing === task && p.busyWith(null), 13000);
+  }
+  /** Now and then, by day, somebody strolls through. */
+  stroll(dt: number, a: Around, welcome: boolean) {
+    const w = this.wanderer;
+    if (!w) {
+      if (!welcome || a.night > 0.45 || this.calling || this.guests.length || (this.strollIn -= dt) > 0) return;
+      this.calling = true;
+      const who = PEOPLE.filter((q) => q.id !== this.me_)[Math.floor(Math.random() * (PEOPLE.length - 1))];
+      this.call(who.id).then((p) => {
+        const base = Math.atan2(a.cam.x - a.me.x, a.cam.z - a.me.z);
+        for (let i = 0; i < 16; i++) {
+          const k = base + (i % 2 ? 1 : -1) * i * 0.2, x = a.me.x + Math.sin(k) * 19, z = a.me.z + Math.cos(k) * 19;
+          if (shore(x, z) < 1.5 || Math.hypot(x, z) > 78 || a.blocks.some(([bx, bz, r]) => Math.hypot(bx - x, bz - z) < r + 0.7)) continue;
+          this.wanderer = { p, x, z, tx: a.me.x + Math.sin(k + 1) * 5, tz: a.me.z + Math.cos(k + 1) * 5, state: 'walk', t: 40, life: 260, greeted: false, along: false, stay: 0 };
+          p.heading = k + Math.PI;
+          p.root.position.set(x, a.floor(x, z), z);
+          this.group.add(p.root);
+          break;
+        }
+        if (!this.wanderer) this.strollIn = 10;
+      }).catch(() => (this.strollIn = 90)).finally(() => (this.calling = false));
+      return;
+    }
+    const d = Math.hypot(a.me.x - w.x, a.me.z - w.z), close = d < 3.6;
+    w.life -= dt;
+    w.t -= dt;
+    w.stay -= dt;
+    if (w.state !== 'go' && w.stay <= 0 && !w.along && (w.life < 0 || a.night > 0.7 || !welcome)) {
+      w.state = 'go';
+      const k = Math.atan2(w.x - a.me.x, w.z - a.me.z);
+      w.tx = w.x + Math.sin(k) * 40;
+      w.tz = w.z + Math.cos(k) * 40;
+    }
+    if (w.along) {
+      // Beside you, half a step behind.
+      const h = this.me?.heading ?? 0;
+      w.tx = a.me.x + Math.cos(h) * 1.05 - Math.sin(h) * 0.35;
+      w.tz = a.me.z - Math.sin(h) * 1.05 - Math.cos(h) * 0.35;
+    } else if (w.state === 'walk' && (w.t < 0 || Math.hypot(w.tx - w.x, w.tz - w.z) < 0.6)) {
+      w.state = 'look';
+      w.t = 6 + Math.random() * 9;
+      if (Math.random() < 0.6) w.p.act('look');
+    } else if (w.state === 'look' && w.t < 0 && w.stay <= 0) {
+      for (let i = 0; i < 12; i++) {
+        const k = Math.random() * 6.28, r = 4 + Math.random() * 10;
+        w.tx = a.me.x + Math.sin(k) * r;
+        w.tz = a.me.z + Math.cos(k) * r;
+        if (shore(w.tx, w.tz) > 1.4 && !a.blocks.some(([bx, bz, q]) => Math.hypot(bx - w.tx, bz - w.tz) < q + 0.8)) break;
+      }
+      w.state = 'walk';
+      w.t = 40;
+    }
+    const left = Math.hypot(w.tx - w.x, w.tz - w.z), stand = w.along ? left < 0.35 : w.stay > 0 || w.state === 'look' || (close && w.state !== 'go');
+    let speed = 0;
+    if (!stand) {
+      const [vx, vz] = this.steer(w.x, w.z, w.tx, w.tz, a.blocks);
+      speed = w.along ? Math.min(1.5, 0.35 + left * 1.2) : 0.78;
+      w.x += vx * speed * dt;
+      w.z += vz * speed * dt;
+      const want = Math.atan2(vx, vz);
+      w.p.heading += Math.atan2(Math.sin(want - w.p.heading), Math.cos(want - w.p.heading)) * Math.min(1, dt * 3.5);
+    } else if (close && !w.along) {
+      const want = Math.atan2(a.me.x - w.x, a.me.z - w.z);
+      w.p.heading += Math.atan2(Math.sin(want - w.p.heading), Math.cos(want - w.p.heading)) * Math.min(1, dt * 2.6);
+    }
+    w.p.gaze = d < 6 ? this.meHead(a) : null;
+    w.p.smile = d < 4 ? 0.7 : 0.25;
+    w.p.root.position.set(w.x, a.floor(w.x, w.z), w.z);
+    w.p.update(dt, speed);
+    if ((w.state === 'go' && d > 27) || d > 60) this.sendOff();
+  }
+  private sendOff() {
+    if (this.wanderer) this.group.remove(this.wanderer.p.root);
+    this.wanderer = null;
+    this.strollIn = 100 + Math.random() * 80;
   }
   /** Logs round this fire that are taken. */
   taken(fire: Live): number[] {
@@ -69,7 +175,7 @@ export class Company {
     const others = PEOPLE.filter((p) => p.id !== this.me_).sort(() => Math.random() - 0.5).slice(0, 2);
     const logs = LOGS.map((_, i) => i).filter((i) => i !== mine).slice(0, 2);
     try {
-      const pair = await Promise.all(others.map((o) => this.people.make(o.id)));
+      const pair = await Promise.all(others.map((o) => this.call(o.id)));
       // They come out of the trees on the side you are not looking at.
       const base = Math.atan2(a.me.x - a.cam.x, a.me.z - a.cam.z) + Math.PI;
       let spot: [number, number] | null = null;
@@ -95,6 +201,7 @@ export class Company {
   part() {
     for (const g of this.guests.splice(0)) this.group.remove(g.p.root);
     this.wait = 7;
+    if (this.wanderer) this.sendOff();
   }
   fireside(dt: number, a: Around, fire: Live | null, mine: number | null, strings: boolean) {
     const near = fire && Math.hypot(fire.save.x - a.me.x, fire.save.z - a.me.z) < 10;
@@ -107,6 +214,7 @@ export class Company {
         g.away = 0.6 + Math.random();
         p.pose = 'stand';
         p.hold('uke', null);
+        p.busyWith(null);
       }
       let speed = 0;
       if ((g.away -= dt) <= 0 && g.stage !== 'sit') {
@@ -118,7 +226,7 @@ export class Company {
           p.top = 0.41;
           if (this.guests.every((q) => q.stage === 'sit')) this.onArrive(this.guests.map((q) => q.p.def.name));
         } else {
-          speed = 1.25;
+          speed = 0.95;
           g.x += vx * speed * dt;
           g.z += vz * speed * dt;
           const want = Math.atan2(vx, vz);
@@ -137,9 +245,9 @@ export class Company {
         g.z += (sz - g.z) * Math.min(1, dt * 2.5);
         const want = k + Math.PI;
         p.heading += Math.atan2(Math.sin(want - p.heading), Math.cos(want - p.heading)) * Math.min(1, dt * 3.5);
-        const plays = strings && g === this.guests[0];
+        const plays = strings && g === this.guests[0] && (p.playing || (!p.doing && !p.speaking));
         if (plays !== p.playing) p.hold('uke', plays ? this.instrument() : null);
-        const me = Math.hypot(a.me.x - g.x, a.me.z - g.z) < 5 && Math.sin(p.root.id * 3 + performance.now() / 5200) > 0.35;
+        const me = Math.hypot(a.me.x - g.x, a.me.z - g.z) < 5 && (p.speaking || Math.sin(p.root.id * 3 + performance.now() / 5200) > 0.35);
         p.gaze = me ? this.meHead(a) : this.v.set(f.x, a.floor(f.x, f.z) + 0.6, f.z);
         p.smile = me ? 0.6 : 0.3;
       } else p.gaze = null;
@@ -158,11 +266,12 @@ export class Company {
     const near = list.filter((f) => f.who).sort((p, q) => Math.hypot(p.x - a.me.x, p.z - a.me.z) - Math.hypot(q.x - a.me.x, q.z - a.me.z)).slice(0, 6), shown = new Set<string>();
     for (const f of near) {
       let s = this.friends.get(f.peer);
-      if (!s || s.who !== f.who) {
+      if (!s || s.who !== f.who || s.wear !== f.wear) {
         if (s?.p) this.group.remove(s.p.root);
-        const n: Shown = (s = { who: f.who as PersonId, p: null, x: f.x, z: f.z, v: 0 });
+        const n: Shown = (s = { who: f.who as PersonId, p: null, x: f.x, z: f.z, v: 0, wear: f.wear });
         this.friends.set(f.peer, n);
-        void this.people.make(n.who).then((p) => {
+        void this.people.make(n.who).then(async (p) => {
+          await this.wardrobe.dress(p, readWear(f.wear));
           if (this.friends.get(f.peer) !== n) return;
           n.p = p;
           this.group.add(p.root);
@@ -174,13 +283,17 @@ export class Company {
       s.v += (v - s.v) * Math.min(1, dt * 6);
       if (!s.p) continue;
       shown.add(f.peer);
-      if (s.v > 0.3) {
+      s.p.pose = POSES[f.pose[0]] ?? 'stand';
+      s.p.dozing = f.pose[0] === 4;
+      s.p.top = f.pose[1];
+      if (f.pose[0]) s.p.heading += Math.atan2(Math.sin(f.pose[2] - s.p.heading), Math.cos(f.pose[2] - s.p.heading)) * Math.min(1, dt * 4);
+      if (s.v > 0.3 && !f.pose[0]) {
         const want = Math.atan2(dx, dz);
         s.p.heading += Math.atan2(Math.sin(want - s.p.heading), Math.cos(want - s.p.heading)) * Math.min(1, dt * 7);
       }
       s.p.gaze = s.v < 0.3 && Math.hypot(s.x - a.me.x, s.z - a.me.z) < 6 ? this.meHead(a) : null;
       s.p.root.position.set(s.x, a.floor(s.x, s.z), s.z);
-      s.p.update(dt, Math.min(4, s.v));
+      s.p.update(dt, f.pose[0] ? 0 : Math.min(4, s.v));
     }
     for (const [id, s] of this.friends) if (!near.some((f) => f.peer === id)) {
       if (s.p) this.group.remove(s.p.root);

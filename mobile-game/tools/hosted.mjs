@@ -13,9 +13,9 @@ for (const f of walk(root)) {
 for (const f of ['sw.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) if (fs.existsSync(root + f)) fs.unlinkSync(root + f);
 const html = fs.readFileSync(root + 'index.html', 'utf8')
   .replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '')
-  .replace('<title>Mood Garden</title>', `<title>Mood Garden</title>
+  .replace('<title>Mood Garden: Quiet Forest</title>', `<title>Mood Garden: Quiet Forest</title>
     <link rel="artifact-thumbnail" href="cover.jpg">
-    <meta name="claude:search" content="Mood Garden, a calm 3D forest game for phones. Choose one of twelve people, plant trees for how you feel, walk among them, or rise to see your land from the side, the sky and the top. Build a log cabin, sleep in it, sit by a crackling campfire with music and company, find hidden keepsakes, level up, feed and name deer and foxes, row a boat, claim glades, and visit friends in their forests. Northern lights, rainbows, sky lanterns, field guide and photo album, seasons, weather, guided breathing. Also: mood journal, multiplayer garden, cozy nature game, forest realm.">`);
+    <meta name="claude:search" content="Mood Garden, a calm 3D forest game for phones. Choose one of twelve people, plant trees for how you feel, walk among them, or rise to see your land from the side, the sky and the top. Dress them in headphones, a shawl or a hat. Pitch a tent, build a log cabin, sleep in it, sit by a crackling campfire, talk, toast bread, meet people, creep up on deer and feed them an apple by hand, find hidden keepsakes, level up, feed and name deer and foxes, row a boat, claim glades, and visit friends in their forests. Northern lights, rainbows, sky lanterns, field guide and photo album, seasons, weather, guided breathing. Also: mood journal, multiplayer garden, cozy nature game, forest realm.">`);
 fs.writeFileSync(root + 'index.html', html);
 fs.copyFileSync(new URL('./cover.jpg', import.meta.url), root + 'cover.jpg');
 console.log('hosted copy ready:', walk(root).length, 'files');

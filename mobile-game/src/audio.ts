@@ -594,10 +594,10 @@ export class AudioEngine {
   }
 
   // -------------------------------------------------------------------- sfx
-  footstep(surface: 'grass' | 'sand' | 'leaves' | 'wood' | 'water', run: boolean) {
+  footstep(surface: 'grass' | 'sand' | 'leaves' | 'wood' | 'water', soft: boolean) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const v = (run ? 0.085 : 0.055) * (0.8 + Math.random() * 0.4);
+    const v = (soft ? 0.011 : 0.03) * (0.8 + Math.random() * 0.4);
     if (surface === 'water') {
       this.noiseHit(this.sfxBus, t, 0.26, v * 1.5, 'bandpass', 900 + Math.random() * 300, 380, 0.9);
     } else if (surface === 'sand') {
@@ -612,6 +612,13 @@ export class AudioEngine {
       this.noiseHit(this.sfxBus, t, 0.11, v, 'bandpass', 2300 + Math.random() * 900, 1300, 0.8);
       this.tone(this.sfxBus, 'sine', 110, t, 0.03, v * 0.5, 0.003, 0.06, { glide: 60 });
     }
+  }
+  /** A log settling into the embers. */
+  crackle() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.noiseHit(this.sfxBus, t, 0.14, 0.07, 'lowpass', 420, 160, 0.7);
+    for (let i = 0; i < 16; i++) this.noiseHit(this.sfxBus, t + 0.08 + Math.random() ** 1.6 * 2.6, 0.012 + Math.random() * 0.02, 0.03 + Math.random() * 0.06, 'bandpass', 1500 + Math.random() * 3800, 1400, 1.6);
   }
   /** Slow breath of someone asleep. */
   snooze(out: boolean) {

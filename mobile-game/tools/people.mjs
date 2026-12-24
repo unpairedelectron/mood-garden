@@ -34,8 +34,8 @@ const WHO = [
 // A quiet half-smile that reaches the eyes: lids a little lower, brow loose.
 const both = (n, v) => ({ [`${n}Left`]: v, [`${n}Right`]: v });
 const CALM = { ...both('MouthSmile', 0.42), ...both('MouthDimple', 0.12), ...both('CheekSquint', 0.18), ...both('EyeSquint', 0.1), ...both('EyeBlink', 0.05), BrowInnerUp: 0.26, ...both('BrowDown', -0.3) };
-const EXTRA = { blink: both('EyeBlink', 0.95), smile: { ...both('MouthSmile', 0.42), ...both('CheekSquint', 0.35), ...both('EyeSquint', 0.2), ...both('MouthUpperUp', 0.08) } };
-const CLIPS = [['walk', 'xy', 'walk_neutral_01', 9], ['stroll', 'xy', 'walk_stroll_01', 9], ['run', 'xy', 'run_slow_01', 9], ['idle', 'static', 'idle_neutral_01', 8], ['look', 'static', 'idle_look_around_01', 9], ['stretch', 'static', 'idle_stretch_arms_01', 9], ['yawn', 'static', 'idle_yawn_01', 9], ['crouch', 'static', 'crouch_idle', 6], ['sit', 'static', 'sit_chair_idle_relaxed_01', 8], ['sitlook', 'static', 'sit_chair_idle_look_around', 8], ['sway', 'static', 'sit_chair_idle_roll_head', 8]];
+const EXTRA = { blink: both('EyeBlink', 0.95), smile: { ...both('MouthSmile', 0.42), ...both('CheekSquint', 0.35), ...both('EyeSquint', 0.2), ...both('MouthUpperUp', 0.08) }, speak: { JawOpen: 0.34, MouthFunnel: 0.16, ...both('MouthLowerDown', 0.14) } };
+const CLIPS = [['walk', 'xy', 'walk_neutral_01', 9], ['stroll', 'xy', 'walk_stroll_01', 9], ['run', 'xy', 'run_slow_01', 9], ['idle', 'static', 'idle_neutral_01', 8], ['look', 'static', 'idle_look_around_01', 9], ['stretch', 'static', 'idle_stretch_arms_01', 9], ['yawn', 'static', 'idle_yawn_01', 9], ['crouch', 'static', 'crouch_idle', 6], ['sit', 'static', 'sit_chair_idle_relaxed_01', 8], ['sitlook', 'static', 'sit_chair_idle_look_around', 8], ['sway', 'static', 'sit_chair_idle_roll_head', 8], ['talk', 'static', 'gestic_talk_relaxed_01', 9], ['listen', 'static', 'gestic_listen_accept_01', 6], ['wave', 'static', 'wave_01', 6], ['laugh', 'static', 'gestic_laugh_low', 6], ['sittalk', 'static', 'sit_chair_gestic_thoughtful', 9]];
 const FPS = 20;
 
 const boneOf = (g, n) => g.getObjectByName(n);
